@@ -20,7 +20,7 @@ export function Sources() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl space-y-4">
+    <div className="max-w-5xl space-y-4">
       <header>
         <h1 className="text-3xl font-semibold tracking-tight">Sources</h1>
         <p className="mt-1 text-sm text-muted">Agents that ship logs over HTTPS. Each has its own API key, stored only as a hash.</p>

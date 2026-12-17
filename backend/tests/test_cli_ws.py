@@ -40,7 +40,21 @@ def test_test_rules_command_reports_failures(tmp_path, capsys):
 
 def test_train_command(tmp_path, capsys):
     out, report = tmp_path / "m.joblib", tmp_path / "r.json"
-    main(["train", "--hours", "3", "--eval-hours", "1", "--attacks", "10", "--output", str(out), "--report", str(report)])
+    main(
+        [
+            "train",
+            "--hours",
+            "3",
+            "--eval-hours",
+            "1",
+            "--attacks",
+            "10",
+            "--output",
+            str(out),
+            "--report",
+            str(report),
+        ]
+    )
     assert out.exists()
     data = json.loads(report.read_text())
     assert data["metrics"]["recall"] >= 0.8
@@ -56,7 +70,17 @@ def test_user_agent_and_seed_commands(fresh_engine, tmp_path, capsys):
     with pytest.raises(SystemExit):
         main(["create-agent", "web-01"])
     key_file = tmp_path / "key"
-    main(["seed", "--admin-password", "admin-password-1", "--analyst-password", "analyst-pass-1", "--key-file", str(key_file)])
+    main(
+        [
+            "seed",
+            "--admin-password",
+            "admin-password-1",
+            "--analyst-password",
+            "analyst-pass-1",
+            "--key-file",
+            str(key_file),
+        ]
+    )
     assert key_file.read_text().startswith("lsk_")
     assert oct(key_file.stat().st_mode)[-3:] == "600"
     main(["retention"])
@@ -65,8 +89,16 @@ def test_user_agent_and_seed_commands(fresh_engine, tmp_path, capsys):
 def test_parser_has_every_command():
     sub = next(a for a in build_parser()._actions if a.dest == "command")
     assert set(sub.choices) == {
-        "api", "worker", "syslog", "create-user", "create-agent", "seed", "train",
-        "test-rules", "simulate", "retention",
+        "api",
+        "worker",
+        "syslog",
+        "create-user",
+        "create-agent",
+        "seed",
+        "train",
+        "test-rules",
+        "simulate",
+        "retention",
     }
 
 

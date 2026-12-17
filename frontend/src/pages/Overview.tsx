@@ -85,7 +85,7 @@ export function Overview() {
                       {s.src_ip}
                     </Link>
                     <span className="text-xs text-muted tabular-nums">
-                      {compact(s.hits)} hits · {s.alerts} alert{s.alerts === 1 ? '' : 's'}
+                      {compact(s.hits)} hit{s.hits === 1 ? '' : 's'} · {s.alerts} alert{s.alerts === 1 ? '' : 's'}
                     </span>
                   </div>
                   <div className="mt-1.5 h-1.5 rounded-full bg-raised">

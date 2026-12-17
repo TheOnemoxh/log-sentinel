@@ -61,8 +61,14 @@ async def search_events(
     hist = await session.execute(
         select(bucket.label("t"), func.count()).where(*scope).group_by("t").order_by("t")
     )
+    counts = {int(t.timestamp()): c for t, c in hist}
+    # Every bucket in the range, empty ones included, so the chart's time axis is even.
+    first = int(start.timestamp()) // step * step
     return EventPage(
         items=[event_out(r) for r in rows],
         total=total,
-        histogram=[{"t": t.isoformat(), "count": c} for t, c in hist],
+        histogram=[
+            {"t": datetime.fromtimestamp(t, UTC).isoformat(), "count": counts.get(t, 0)}
+            for t in range(first, int(end.timestamp()), step)
+        ],
     )

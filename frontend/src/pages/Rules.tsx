@@ -76,7 +76,7 @@ export function Rules() {
         <SeverityBadge severity={r.level} className="w-20" />
         <div className="flex w-36 flex-wrap gap-1">{r.mitre.map((m) => <Technique key={m} id={m} />)}</div>
         <div className="w-28 text-right text-xs text-muted">
-          <p className="tabular-nums">{compact(r.hits)} hits</p>
+          <p className="tabular-nums">{compact(r.hits)} hit{r.hits === 1 ? '' : 's'}</p>
           <p>{r.last_hit ? ago(r.last_hit) : 'never'}</p>
         </div>
         <label className="flex items-center gap-2 text-xs text-muted">

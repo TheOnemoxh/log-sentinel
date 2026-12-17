@@ -166,27 +166,30 @@ def _cmd_test_rules(args: argparse.Namespace) -> None:
 def _cmd_simulate(args: argparse.Namespace) -> None:
     import httpx
 
-    from sentinel.simulator import Simulator
+    from sentinel.simulator import SimLine, Simulator
 
     sim = Simulator(args.seed)
     client = httpx.Client(timeout=10)
     headers = {"X-API-Key": args.key}
     url = args.url.rstrip("/") + "/api/v1/ingest"
     next_attack = time.monotonic() + args.first_attack
+    pending: list[SimLine] = []  # attacks last minutes: hold each line until its timestamp
     print(f"sending to {url}; attack every ~{args.attack_every}s", file=sys.stderr)
     while True:
         now = datetime.now(UTC)
-        lines = sim.normal(now, timedelta(seconds=args.tick), web_rps=args.rps)
+        pending += sim.normal(now, timedelta(seconds=args.tick), web_rps=args.rps)
         if time.monotonic() >= next_attack:
             attack = sim.random_attack(now)
-            lines += attack
+            pending += attack
             print(
                 f"{now:%H:%M:%S} attack: {attack[0].scenario} "
                 f"from {attack[0].src_ip or attack[0].host}",
                 file=sys.stderr,
             )
             next_attack = time.monotonic() + args.attack_every * sim.rng.uniform(0.7, 1.3)
-        lines = [s for s in lines if s.ts <= now + timedelta(seconds=args.tick)]
+        due = now + timedelta(seconds=args.tick)
+        lines = sorted((s for s in pending if s.ts <= due), key=lambda s: s.ts)
+        pending = [s for s in pending if s.ts > due]
         for i in range(0, len(lines), 500):
             body = {
                 "events": [
@@ -270,7 +273,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--hours", type=float, default=12)
     p.add_argument("--eval-hours", type=float, default=6)
     p.add_argument("--attacks", type=int, default=60)
-    p.add_argument("--contamination", type=float, default=0.005)
+    p.add_argument("--contamination", type=float, default=0.001)
     p.add_argument("--seed", type=int, default=7)
     p.add_argument("--output")
     p.add_argument("--report", help="also write the metrics report to this JSON file")

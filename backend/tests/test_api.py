@@ -216,6 +216,7 @@ async def test_event_search(app_client, analyst, session):
     assert (await q("(user:alice OR user:root) outcome:success")).json()["total"] == 1
     page = (await q("", start=(datetime.now(UTC) - timedelta(hours=4)).isoformat())).json()
     assert page["total"] == 4 and sum(b["count"] for b in page["histogram"]) == 4
+    assert len(page["histogram"]) in (48, 49)  # 4 h in 5-minute buckets, empty ones included
     for bad in ("src_ip:nonsense", "user:a AND", "(user:a", "bad-field!:x", "OR"):
         assert (await q(bad)).status_code == 422, bad
     future = datetime.now(UTC) + timedelta(hours=1)

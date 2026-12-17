@@ -114,6 +114,11 @@ class Simulator:
     def _pid(self) -> int:
         return self.rng.randrange(1000, 65000)
 
+    def _occurrences(self, expected: float) -> int:
+        """Whole part always, fractional part by chance: right on average for short windows."""
+        whole = int(expected)
+        return whole + (1 if self.rng.random() < expected - whole else 0)
+
     def auth(
         self, ts: datetime, host: str, prog: str, msg: str, pid: bool = True, **kw: object
     ) -> SimLine:
@@ -171,9 +176,8 @@ class Simulator:
                         host=self.rng.choice(HOSTS[:2]),
                     )
                 )
-        # Employees: a login now and then, sudo, cron.
-        minutes = max(1, int(duration.total_seconds() // 60))
-        for _ in range(max(1, minutes // 10)):
+        # Employees: about one login every ten minutes, each followed by sudo.
+        for _ in range(self._occurrences(duration.total_seconds() / 600)):
             t = start + timedelta(seconds=self.rng.uniform(0, duration.total_seconds()))
             user, ip = self.rng.choice(list(EMPLOYEES.items()))
             port = self.rng.randrange(40000, 65000)
@@ -224,15 +228,20 @@ class Simulator:
                     pid=False,
                 )
             )
-        for m in range(0, minutes, 60):
+        # Hourly cron job, at one second past each hour inside the window.
+        tick = start.replace(minute=0, second=1, microsecond=0)
+        if tick < start:
+            tick += timedelta(hours=1)
+        while tick < end:
             out.append(
                 self.auth(
-                    start + timedelta(minutes=m, seconds=1),
+                    tick,
                     "web-01",
                     "CRON",
                     "(root) CMD (cd / && run-parts --report /etc/cron.hourly)",
                 )
             )
+            tick += timedelta(hours=1)
         return out
 
     # ---------------------------------------------------------------- attacks

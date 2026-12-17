@@ -36,7 +36,7 @@ class AnomalyModel:
 
     envelope_sigmas = 3.0
 
-    def __init__(self, contamination: float = 0.005, seed: int = 42) -> None:
+    def __init__(self, contamination: float = 0.001, seed: int = 42) -> None:
         self.scaler = StandardScaler()
         self.forest = IsolationForest(
             n_estimators=200, contamination=contamination, random_state=seed
