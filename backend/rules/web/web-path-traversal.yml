@@ -1,0 +1,23 @@
+id: web-path-traversal
+title: Path traversal or local file inclusion attempt
+description: The request tries to escape the web root or read local files (../, /etc/passwd, php://filter).
+status: stable
+author: Molina Romero Samuel David
+level: high
+tags: [attack.initial_access, attack.t1190]
+logsource: {product: nginx, service: nginx}
+detection:
+  selection:
+    http.url|contains: ["../", "..\\", "/etc/passwd", "/etc/shadow", "/proc/self/environ", "php://filter", "php://input", "file://", "%2e%2e", "win.ini"]
+  condition: selection
+tests:
+  - name: dot-dot-slash to passwd fires
+    expect: alert
+    logs:
+      - source_type: nginx
+        lines: ['198.51.100.77 - - [01/Jan/2026:00:00:00 +0000] "GET /download?file=..%2F..%2F..%2Fetc%2Fpasswd HTTP/1.1" 400 0 "-" "curl/8.5"']
+  - name: a normal file download stays quiet
+    expect: none
+    logs:
+      - source_type: nginx
+        lines: ['10.0.0.8 - - [01/Jan/2026:00:00:00 +0000] "GET /download?file=report.pdf HTTP/1.1" 200 90000 "-" "Mozilla/5.0"']

@@ -1,0 +1,43 @@
+id: indicator-removal
+title: Shell history or system logs cleared
+description: A command cleared shell history or deleted, truncated or vacuumed system logs to hide activity.
+status: stable
+author: Molina Romero Samuel David
+level: high
+tags: [attack.defense_evasion, attack.t1070.002, attack.t1070.003]
+falsepositives:
+  - Log rotation scripts run by hand
+logsource: {product: linux}
+detection:
+  selection_action:
+    action: [command_exec, sudo_command]
+  selection_command:
+    process.command_line|contains:
+      - history -c
+      - unset HISTFILE
+      - HISTSIZE=0
+      - rm -rf /var/log
+      - rm /var/log
+      - shred
+      - "> /var/log/"
+      - truncate -s 0 /var/log
+      - journalctl --vacuum
+      - ~/.bash_history
+  condition: selection_action and selection_command
+entity: [user, host]
+tests:
+  - name: history -c from root fires
+    expect: alert
+    logs:
+      - source_type: syslog
+        lines: ["<14>1 2026-01-01T00:00:00Z web1 bash 123 - - HISTORY: PID=123 UID=0 history -c"]
+  - name: sudo shred of auth.log fires
+    expect: alert
+    logs:
+      - source_type: auth
+        lines: ["Jan  1 00:00:00 web1 sudo:    mallory : TTY=pts/0 ; PWD=/root ; USER=root ; COMMAND=/usr/bin/shred -u /var/log/auth.log"]
+  - name: reading logs stays quiet
+    expect: none
+    logs:
+      - source_type: auth
+        lines: ["Jan  1 00:00:00 web1 sudo:    alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/tail -n 50 /var/log/syslog"]

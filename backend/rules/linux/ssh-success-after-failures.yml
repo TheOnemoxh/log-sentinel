@@ -1,0 +1,38 @@
+id: ssh-success-after-failures
+title: SSH login succeeded after repeated failures
+description: |
+  Five or more failed logins followed by a successful one from the same address within ten
+  minutes. A guessed password is the most likely explanation: treat the account as compromised.
+status: stable
+author: Molina Romero Samuel David
+level: critical
+tags: [attack.credential_access, attack.initial_access, attack.t1110, attack.t1078]
+falsepositives:
+  - A user who forgot their password and then remembered it
+correlation:
+  type: temporal_ordered
+  rules:
+    - ssh-login-failed: 5
+    - ssh-login-success
+  group-by: [src_ip]
+  timespan: 10m
+tests:
+  - name: failures then a success fire
+    expect: alert
+    events:
+      - {action: ssh_login, outcome: failure, src_ip: 203.0.113.50, user: deploy, repeat: 6}
+      - {action: ssh_login, outcome: success, src_ip: 203.0.113.50, user: deploy}
+  - name: a success with no failures before it stays quiet
+    expect: none
+    events:
+      - {action: ssh_login, outcome: success, src_ip: 10.0.0.5, user: alice}
+  - name: failures and success from different addresses stay quiet
+    expect: none
+    events:
+      - {action: ssh_login, outcome: failure, src_ip: 203.0.113.50, user: deploy, repeat: 6}
+      - {action: ssh_login, outcome: success, src_ip: 10.0.0.5, user: deploy}
+  - name: a success long after the failures stays quiet
+    expect: none
+    events:
+      - {action: ssh_login, outcome: failure, src_ip: 203.0.113.50, user: deploy, repeat: 6}
+      - {action: ssh_login, outcome: success, src_ip: 203.0.113.50, user: deploy, after: 30m}

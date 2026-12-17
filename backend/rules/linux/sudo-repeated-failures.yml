@@ -1,0 +1,25 @@
+id: sudo-repeated-failures
+title: Repeated sudo authentication failures
+description: A user failed sudo authentication three or more times in ten minutes, a sign of password guessing on a compromised account.
+status: stable
+author: Molina Romero Samuel David
+level: medium
+tags: [attack.privilege_escalation, attack.t1548.003]
+logsource: {product: linux, service: sudo}
+detection:
+  selection:
+    action: sudo_auth
+    outcome: failure
+  timeframe: 10m
+  condition: selection | count() by user >= 3
+tests:
+  - name: three failures fire
+    expect: alert
+    events:
+      - {action: sudo_auth, outcome: failure, user: www-data, repeat: 3, every: 30s}
+  - name: a single typo stays quiet
+    expect: none
+    logs:
+      - source_type: auth
+        lines:
+          - "Jan  1 00:00:00 web1 sudo: pam_unix(sudo:auth): authentication failure; logname=alice uid=1000 euid=0 tty=/dev/pts/0 ruser=alice rhost=  user=alice"

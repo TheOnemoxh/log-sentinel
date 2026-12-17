@@ -1,0 +1,25 @@
+id: web-scanner-user-agent
+title: Web vulnerability scanner detected
+description: Requests carry the User-Agent of a known offensive scanning tool.
+status: stable
+author: Molina Romero Samuel David
+level: medium
+tags: [attack.reconnaissance, attack.t1595.002]
+falsepositives:
+  - Your own authorized security scans
+logsource: {product: nginx, service: nginx}
+detection:
+  selection:
+    http.user_agent|contains: [sqlmap, nikto, nuclei, nmap, masscan, dirbuster, gobuster, wpscan, zgrab, ffuf, feroxbuster, acunetix, "Nessus"]
+  condition: selection
+tests:
+  - name: sqlmap fires
+    expect: alert
+    logs:
+      - source_type: nginx
+        lines: ['203.0.113.9 - - [01/Jan/2026:00:00:00 +0000] "GET /index.php?id=1 HTTP/1.1" 200 512 "-" "sqlmap/1.8.2#stable (https://sqlmap.org)"']
+  - name: a normal browser stays quiet
+    expect: none
+    logs:
+      - source_type: nginx
+        lines: ['10.0.0.8 - - [01/Jan/2026:00:00:00 +0000] "GET / HTTP/1.1" 200 5120 "-" "Mozilla/5.0 (X11; Linux x86_64) Firefox/133.0"']

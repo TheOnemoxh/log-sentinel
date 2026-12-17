@@ -1,0 +1,24 @@
+id: web-directory-enumeration
+title: Web content enumeration (burst of 404s)
+description: One address requested twenty or more different missing paths within a minute, the pattern of wordlist tools such as gobuster or ffuf.
+status: stable
+author: Molina Romero Samuel David
+level: medium
+tags: [attack.reconnaissance, attack.t1595.003]
+falsepositives:
+  - A broken deploy that removed many assets
+logsource: {product: nginx, service: nginx}
+detection:
+  selection:
+    http.status: 404
+  timeframe: 1m
+  condition: selection | count(http.path) by src_ip >= 20
+tests:
+  - name: twenty missing paths in twenty seconds fire
+    expect: alert
+    events:
+      - {action: http_request, src_ip: 192.0.2.80, http.status: 404, repeat: 20, vary: {http.path: [/a, /b, /c, /d, /e, /f, /g, /h, /i, /j, /k, /l, /m, /n, /o, /p, /q, /r, /s, /t]}}
+  - name: one broken link requested repeatedly stays quiet
+    expect: none
+    events:
+      - {action: http_request, src_ip: 10.0.0.8, http.status: 404, http.path: /favicon.ico, repeat: 40}

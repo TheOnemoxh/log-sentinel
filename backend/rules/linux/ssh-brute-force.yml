@@ -1,0 +1,38 @@
+id: ssh-brute-force
+title: SSH brute force from a single address
+description: |
+  Ten or more failed SSH logins from one source address within five minutes. Typical of
+  automated password guessing against exposed SSH servers.
+status: stable
+author: Molina Romero Samuel David
+level: high
+tags: [attack.credential_access, attack.t1110.001]
+falsepositives:
+  - A user with a broken SSH key agent retrying in a loop
+logsource: {product: linux, service: sshd}
+detection:
+  selection:
+    action: ssh_login
+    outcome: failure
+  timeframe: 5m
+  condition: selection | count() by src_ip >= 10
+tests:
+  - name: ten failures in under a minute fire
+    expect: alert
+    logs:
+      - source_type: auth
+        repeat: 10
+        lines:
+          - "Jan  1 00:00:00 bastion sshd[811]: Failed password for root from 203.0.113.7 port 51022 ssh2"
+  - name: nine failures stay quiet
+    expect: none
+    events:
+      - {action: ssh_login, outcome: failure, src_ip: 203.0.113.7, user: root, repeat: 9}
+  - name: ten failures spread over an hour stay quiet
+    expect: none
+    events:
+      - {action: ssh_login, outcome: failure, src_ip: 203.0.113.7, user: root, repeat: 10, every: 6m}
+  - name: failures from different addresses are not summed
+    expect: none
+    events:
+      - {action: ssh_login, outcome: failure, user: root, repeat: 12, vary: {src_ip: [203.0.113.1, 203.0.113.2, 203.0.113.3]}}

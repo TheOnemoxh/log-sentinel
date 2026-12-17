@@ -1,0 +1,17 @@
+id: ssh-login-failed
+title: SSH authentication failure
+description: Building block for correlations. Does not raise alerts by itself.
+status: stable
+level: informational
+generate: false
+logsource: {product: linux, service: sshd}
+detection:
+  selection:
+    action: ssh_login
+    outcome: failure
+  condition: selection
+tests:
+  - name: helper rules never raise alerts
+    expect: none
+    events:
+      - {action: ssh_login, outcome: failure, src_ip: 203.0.113.10, user: root}
