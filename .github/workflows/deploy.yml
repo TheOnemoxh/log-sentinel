@@ -16,7 +16,7 @@ concurrency:
 
 env:
   # Shared Oracle Cloud VM; Orders Platform's Caddy proxies sentinel.<domain> to port 8090.
-  DEMO_HOST: ""
+  DEMO_HOST: "157.137.213.33"
   DEMO_USER: ubuntu
   DEMO_DIR: /opt/log-sentinel
 

@@ -7,6 +7,8 @@
 ![Redis Streams](https://img.shields.io/badge/Redis-Streams-dc382d)
 ![React 19](https://img.shields.io/badge/React-19-149eca)
 
+**Live demo:** <https://sentinel.157-137-213-33.sslip.io> (read-only account `demo@sentinel.local` / `sentinel-demo-2026`, with simulated attacks arriving every few minutes)
+
 **Log Sentinel is a lightweight SIEM.** It collects Linux auth logs and nginx access logs, normalizes them into one event schema, runs Sigma-style detection rules and an anomaly model over every event as it arrives, and gives analysts a console to triage the resulting alerts.
 
 It is small enough to run on one free VM, but built the way a real detection pipeline is: a durable queue between ingestion and detection, sliding windows shared across workers, rules that ship with their own tests, and every alert mapped to MITRE ATT&CK.
