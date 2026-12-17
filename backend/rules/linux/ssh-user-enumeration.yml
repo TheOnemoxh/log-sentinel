@@ -1,0 +1,26 @@
+id: ssh-user-enumeration
+title: SSH username enumeration
+description: One address probed three or more usernames that do not exist on the host within ten minutes.
+status: stable
+author: Molina Romero Samuel David
+level: low
+tags: [attack.discovery, attack.t1087]
+logsource: {product: linux, service: sshd}
+detection:
+  selection:
+    action: ssh_invalid_user
+  timeframe: 10m
+  condition: selection | count(user) by src_ip >= 3
+tests:
+  - name: three invalid users fire
+    expect: alert
+    logs:
+      - source_type: auth
+        lines:
+          - "Jan  1 00:00:00 bastion sshd[1]: Invalid user admin from 192.0.2.44 port 1000"
+          - "Jan  1 00:00:01 bastion sshd[2]: Invalid user test from 192.0.2.44 port 1001"
+          - "Jan  1 00:00:02 bastion sshd[3]: Invalid user oracle from 192.0.2.44 port 1002"
+  - name: the same invalid user repeated stays quiet
+    expect: none
+    events:
+      - {action: ssh_invalid_user, src_ip: 192.0.2.44, user: admin, repeat: 5}

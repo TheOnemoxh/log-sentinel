@@ -1,0 +1,35 @@
+id: account-created
+title: Local account created or given admin rights
+description: A local user or group was created, or a user was added to a privileged group. Attackers do this to keep access.
+status: stable
+author: Molina Romero Samuel David
+level: medium
+tags: [attack.persistence, attack.t1136.001, attack.t1098]
+falsepositives:
+  - Planned provisioning by administrators
+logsource: {product: linux, category: account}
+detection:
+  selection_create:
+    action: [user_created, group_created]
+  selection_privileged:
+    action: user_added_to_group
+    target.group: [sudo, wheel, adm, root, docker]
+  condition: 1 of selection_*
+entity: [host]
+tests:
+  - name: useradd fires
+    expect: alert
+    logs:
+      - source_type: auth
+        lines:
+          - "Jan  1 00:00:00 web1 useradd[99]: new user: name=sysupdate, UID=1002, GID=1002, home=/home/sysupdate, shell=/bin/bash, from=/dev/pts/0"
+  - name: adding to the sudo group fires
+    expect: alert
+    logs:
+      - source_type: auth
+        lines:
+          - "Jan  1 00:00:00 web1 usermod[120]: add 'sysupdate' to group 'sudo'"
+  - name: adding to an ordinary group stays quiet
+    expect: none
+    events:
+      - {action: user_added_to_group, fields: {target.user: alice, target.group: developers}}

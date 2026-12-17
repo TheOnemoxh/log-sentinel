@@ -1,0 +1,23 @@
+id: web-sensitive-path
+title: Probe for sensitive files or admin panels
+description: A request targeted secrets or admin endpoints commonly left exposed (.env, .git, cloud credentials, phpMyAdmin, WordPress login).
+status: stable
+author: Molina Romero Samuel David
+level: low
+tags: [attack.reconnaissance, attack.t1595]
+logsource: {product: nginx, service: nginx}
+detection:
+  selection:
+    http.path|startswith: [/.env, /.git, /.aws, /.ssh, /wp-admin, /wp-login.php, /phpmyadmin, /server-status, /actuator, /.DS_Store, /config.json]
+  condition: selection
+tests:
+  - name: a request for .env fires
+    expect: alert
+    logs:
+      - source_type: nginx
+        lines: ['192.0.2.15 - - [01/Jan/2026:00:00:00 +0000] "GET /.env HTTP/1.1" 404 0 "-" "Go-http-client/1.1"']
+  - name: a normal page stays quiet
+    expect: none
+    logs:
+      - source_type: nginx
+        lines: ['10.0.0.8 - - [01/Jan/2026:00:00:00 +0000] "GET /environment-policy HTTP/1.1" 200 4000 "-" "Mozilla/5.0"']

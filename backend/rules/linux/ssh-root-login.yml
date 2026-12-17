@@ -1,0 +1,27 @@
+id: ssh-root-login
+title: Direct SSH login as root
+description: Someone logged in over SSH directly as root instead of using a named account and sudo.
+status: stable
+author: Molina Romero Samuel David
+level: medium
+tags: [attack.privilege_escalation, attack.t1078.003]
+falsepositives:
+  - Automation that still logs in as root
+logsource: {product: linux, service: sshd}
+detection:
+  selection:
+    action: ssh_login
+    outcome: success
+    user: root
+  condition: selection
+tests:
+  - name: accepted root login fires
+    expect: alert
+    logs:
+      - source_type: auth
+        lines:
+          - "Jan  1 00:00:00 bastion sshd[900]: Accepted password for root from 198.51.100.4 port 40000 ssh2"
+  - name: a named user stays quiet
+    expect: none
+    events:
+      - {action: ssh_login, outcome: success, user: alice, src_ip: 10.0.0.5}

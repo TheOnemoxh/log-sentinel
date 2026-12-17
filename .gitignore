@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.coverage
+coverage.xml
+htmlcov/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+backend/models/*.joblib
+node_modules/
+frontend/dist/
+frontend/test-results/
+*.log

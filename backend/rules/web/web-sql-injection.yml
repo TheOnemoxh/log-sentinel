@@ -1,0 +1,30 @@
+id: web-sql-injection
+title: SQL injection attempt in a URL
+description: The decoded request URL contains SQL injection syntax (UNION SELECT, tautologies, time-based payloads, comment terminators).
+status: stable
+author: Molina Romero Samuel David
+level: high
+tags: [attack.initial_access, attack.t1190]
+falsepositives:
+  - Search pages where users type SQL keywords
+logsource: {product: nginx, service: nginx}
+detection:
+  selection:
+    http.url|re: "(?i)(union(\\s|\\+|/\\*.*?\\*/)+(all(\\s|\\+)+)?select|'\\s*(or|and)\\s+'?\\d+'?\\s*=\\s*'?\\d+|\\bor\\s+1\\s*=\\s*1|sleep\\(\\s*\\d+\\s*\\)|benchmark\\(|waitfor\\s+delay|information_schema|xp_cmdshell|'\\s*(--|#|/\\*))"
+  condition: selection
+tests:
+  - name: UNION SELECT fires
+    expect: alert
+    logs:
+      - source_type: nginx
+        lines: ['203.0.113.9 - - [01/Jan/2026:00:00:00 +0000] "GET /products?id=1%20UNION%20SELECT%20username,password%20FROM%20users HTTP/1.1" 500 0 "-" "curl/8.5"']
+  - name: tautology with comment fires
+    expect: alert
+    logs:
+      - source_type: nginx
+        lines: ["203.0.113.9 - - [01/Jan/2026:00:00:00 +0000] \"GET /login?user=admin%27%20OR%20%271%27=%271%27-- HTTP/1.1\" 302 0 \"-\" \"curl/8.5\""]
+  - name: an ordinary query string stays quiet
+    expect: none
+    logs:
+      - source_type: nginx
+        lines: ['10.0.0.8 - - [01/Jan/2026:00:00:00 +0000] "GET /search?q=select+a+union+rep HTTP/1.1" 200 900 "-" "Mozilla/5.0"']

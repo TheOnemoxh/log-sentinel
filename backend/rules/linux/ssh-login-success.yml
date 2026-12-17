@@ -1,0 +1,12 @@
+id: ssh-login-success
+title: SSH authentication success
+description: Building block for correlations. Does not raise alerts by itself.
+status: stable
+level: informational
+generate: false
+logsource: {product: linux, service: sshd}
+detection:
+  selection:
+    action: ssh_login
+    outcome: success
+  condition: selection
