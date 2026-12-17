@@ -4,10 +4,13 @@ import { Logo } from '../components/Layout'
 import { Button, ErrorNote } from '../components/ui'
 import { useAuth } from '../lib/auth'
 
+// Public demo builds set VITE_DEMO_LOGIN="email:password" to show and prefill a read-only account.
+const DEMO = (import.meta.env.VITE_DEMO_LOGIN as string | undefined)?.split(':') ?? []
+
 export function Login() {
   const { user, login } = useAuth()
-  const [email, setEmail] = useState('analyst@sentinel.local')
-  const [password, setPassword] = useState('')
+  const [email, setEmail] = useState(DEMO[0] ?? 'analyst@sentinel.local')
+  const [password, setPassword] = useState(DEMO[1] ?? '')
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
 
@@ -60,6 +63,12 @@ export function Login() {
             required
           />
         </label>
+        {DEMO.length === 2 && (
+          <p className="rounded-md border border-line bg-bg px-3 py-2 text-sm text-muted">
+            Demo account (read-only): <span className="font-mono text-ink">{DEMO[0]}</span> /{' '}
+            <span className="font-mono text-ink">{DEMO[1]}</span>
+          </p>
+        )}
         <ErrorNote error={error} />
         <Button variant="primary" type="submit" disabled={busy} className="w-full">
           {busy ? 'Signing in…' : 'Sign in'}

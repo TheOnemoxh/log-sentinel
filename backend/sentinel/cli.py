@@ -224,6 +224,8 @@ def _cmd_seed(args: argparse.Namespace) -> None:
     async def run() -> None:
         await _create_user(args.admin_email, "Admin", args.admin_password, "admin")
         await _create_user(args.analyst_email, "Demo Analyst", args.analyst_password, "analyst")
+        if args.viewer_password:
+            await _create_user(args.viewer_email, "Demo Viewer", args.viewer_password, "viewer")
         out = Path(args.key_file) if args.key_file else None
         if out and out.exists():
             return  # already seeded
@@ -254,7 +256,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("email")
     p.add_argument("name")
     p.add_argument("password")
-    p.add_argument("--role", choices=["admin", "analyst"], default="analyst")
+    p.add_argument("--role", choices=["admin", "analyst", "viewer"], default="analyst")
     p.set_defaults(fn=_cmd_create_user)
 
     p = sub.add_parser("create-agent", help="create an agent and print its API key")
@@ -266,6 +268,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--admin-password", required=True)
     p.add_argument("--analyst-email", default="analyst@sentinel.local")
     p.add_argument("--analyst-password", required=True)
+    p.add_argument("--viewer-email", default="demo@sentinel.local")
+    p.add_argument("--viewer-password", help="also create a read-only account")
     p.add_argument("--key-file", help="write the simulator agent key here instead of stdout")
     p.set_defaults(fn=_cmd_seed)
 

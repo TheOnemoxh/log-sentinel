@@ -60,6 +60,8 @@ def require_role(*roles: Role) -> Callable[..., Coroutine[Any, Any, User]]:
 
 
 AdminUser = Annotated[User, Depends(require_role(Role.admin))]
+# Can change alerts; viewers can only look.
+AnalystUser = Annotated[User, Depends(require_role(Role.admin, Role.analyst))]
 
 # Argon2 is deliberately slow; remember keys that verified recently (by SHA-256 only).
 _KEY_CACHE: dict[str, tuple[uuid.UUID, float]] = {}

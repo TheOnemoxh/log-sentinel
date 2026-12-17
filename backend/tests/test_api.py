@@ -402,3 +402,19 @@ async def test_stats(app_client, analyst, session, redis):
     assert stats["queue_lag"] == 0
     model = (await app_client.get("/api/v1/model", headers=auth(analyst))).json()
     assert "loaded" in model
+
+
+async def test_viewer_is_read_only(app_client, viewer, session):
+    alert = await _alert(session)
+    headers = auth(viewer)
+    assert (await app_client.get("/api/v1/alerts", headers=headers)).json()["total"] == 1
+    assert (await app_client.get(f"/api/v1/alerts/{alert.id}", headers=headers)).status_code == 200
+    patch = await app_client.patch(
+        f"/api/v1/alerts/{alert.id}", json={"status": "investigating"}, headers=headers
+    )
+    assert patch.status_code == 403
+    note = await app_client.post(
+        f"/api/v1/alerts/{alert.id}/comments", json={"body": "hi"}, headers=headers
+    )
+    assert note.status_code == 403
+    assert (await app_client.get("/api/v1/events", headers=headers)).status_code == 200

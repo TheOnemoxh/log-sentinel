@@ -100,6 +100,11 @@ async def analyst(session: AsyncSession) -> User:
     return await _user(session, "analyst@example.com", "analyst")
 
 
+@pytest.fixture
+async def viewer(session: AsyncSession) -> User:
+    return await _user(session, "viewer@example.com", "viewer")
+
+
 def auth(user: User) -> dict[str, str]:
     return {"Authorization": f"Bearer {create_access_token(user.id, user.role)}"}
 

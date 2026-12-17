@@ -1,0 +1,47 @@
+# Public demo on a shared VM:
+#   docker compose -p log-sentinel -f docker-compose.yml -f deploy/compose.demo.yml --profile demo up -d --build
+# Another stack's Caddy terminates HTTPS and proxies sentinel.<domain> to host port 8090;
+# the cloud firewall keeps 8090 closed to the internet.
+x-ops: &ops
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+
+services:
+  postgres:
+    <<: *ops
+    mem_limit: 512m
+  redis:
+    <<: *ops
+    mem_limit: 256m
+  api:
+    <<: *ops
+    mem_limit: 384m
+  worker:
+    <<: *ops
+    mem_limit: 512m
+  syslog:
+    <<: *ops
+    mem_limit: 128m
+  simulator:
+    <<: *ops
+    mem_limit: 128m
+  seed:
+    command:
+      - sh
+      - -c
+      - >-
+        sentinel seed --admin-password "$${ADMIN_PASSWORD}" --analyst-password "$${ANALYST_PASSWORD}"
+        --viewer-password "$${VIEWER_PASSWORD}" --key-file /shared/agent.key
+    environment:
+      VIEWER_PASSWORD: ${VIEWER_PASSWORD:?set VIEWER_PASSWORD}
+  dashboard:
+    <<: *ops
+    mem_limit: 64m
+    build:
+      context: ./frontend
+      args:
+        VITE_DEMO_LOGIN: demo@sentinel.local:${VIEWER_PASSWORD}
+    ports: !override
+      - "8090:8080"
