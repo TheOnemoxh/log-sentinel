@@ -1,0 +1,59 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/inter-tight';
+@import '@fontsource-variable/jetbrains-mono';
+
+@theme {
+  --font-sans: 'Inter Tight Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+  --color-ink: #e6edf3;
+  --color-muted: #8b98a8;
+  --color-faint: #5b6778;
+  --color-bg: #0b0f14;
+  --color-panel: #121821;
+  --color-raised: #18202b;
+  --color-line: #233041;
+  --color-signal: #3ee6c1;
+  --color-critical: #ff4d5e;
+  --color-high: #ff8a3d;
+  --color-medium: #f4c542;
+  --color-low: #4ea1ff;
+  --color-informational: #8b98a8;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-signal);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+@keyframes pulse-in {
+  from {
+    background: color-mix(in srgb, var(--color-signal) 18%, transparent);
+  }
+  to {
+    background: transparent;
+  }
+}
+
+.flash {
+  animation: pulse-in 2.5s ease-out;
+}

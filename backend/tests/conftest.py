@@ -28,9 +28,7 @@ TABLES = "alert_comments, alerts, events, agents, users, rule_state"
 
 @pytest.fixture(scope="session", autouse=True)
 def migrated_database() -> None:
-    subprocess.run(
-        [sys.executable, "-m", "alembic", "upgrade", "head"], cwd=BACKEND, check=True
-    )
+    subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=BACKEND, check=True)
 
 
 @pytest.fixture(scope="session")
@@ -40,7 +38,9 @@ def sessionmaker() -> async_sessionmaker[AsyncSession]:
 
 
 @pytest.fixture(autouse=True)
-async def clean(sessionmaker: async_sessionmaker[AsyncSession], redis: Redis) -> AsyncIterator[None]:
+async def clean(
+    sessionmaker: async_sessionmaker[AsyncSession], redis: Redis
+) -> AsyncIterator[None]:
     async with sessionmaker.begin() as session:
         await session.execute(text(f"TRUNCATE {TABLES} CASCADE"))
     await redis.flushdb()
@@ -79,7 +79,12 @@ async def app_client() -> AsyncIterator[httpx.AsyncClient]:
 
 
 async def _user(session: AsyncSession, email: str, role: str) -> User:
-    user = User(email=email, name=email.split("@")[0].title(), password_hash=hash_secret("correct horse battery"), role=role)
+    user = User(
+        email=email,
+        name=email.split("@")[0].title(),
+        password_hash=hash_secret("correct horse battery"),
+        role=role,
+    )
     session.add(user)
     await session.commit()
     return user

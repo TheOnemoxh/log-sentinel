@@ -55,7 +55,9 @@ async def toggle_rule(
     state.enabled = body.enabled
     await session.commit()
     # Workers pick the change up on their next refresh (every 30 seconds).
-    return RuleOut(**rule.summary(), enabled=state.enabled, hits=state.hits, last_hit=state.last_hit)
+    return RuleOut(
+        **rule.summary(), enabled=state.enabled, hits=state.hits, last_hit=state.last_hit
+    )
 
 
 @router.post("/test", response_model=RuleTestOut)

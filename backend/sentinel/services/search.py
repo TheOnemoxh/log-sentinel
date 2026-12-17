@@ -69,12 +69,11 @@ def _term(token: str) -> ColumnElement[bool]:
         op, number = m.groups()
         num = cast(column, Float) if field not in _COLUMNS else column
         bound = float(number)
-        return {
-            ">": num > bound, ">=": num >= bound, "<": num < bound, "<=": num <= bound
-        }[op]
+        return {">": num > bound, ">=": num >= bound, "<": num < bound, "<=": num <= bound}[op]
     if "*" in value:
         return cast(column, String).ilike(_like(value), escape="\\")
-    return column == value
+    result: ColumnElement[bool] = column == value
+    return result
 
 
 class _Parser:

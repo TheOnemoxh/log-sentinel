@@ -10,7 +10,6 @@ from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sentinel.config import get_settings
 from sentinel.db import get_session
 from sentinel.models import Agent, Role, User
 from sentinel.security import api_key_prefix, decode_access_token, fingerprint, verify_secret
@@ -108,5 +107,3 @@ async def rate_limit(redis: Redis, key: str, limit: int, window: int = 60) -> No
             "Rate limit exceeded",
             headers={"Retry-After": str(window)},
         )
-
-

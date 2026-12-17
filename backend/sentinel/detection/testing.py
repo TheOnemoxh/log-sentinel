@@ -7,7 +7,7 @@
           - {action: ssh_login, outcome: failure, src_ip: 203.0.113.5, repeat: 10, every: 5s}
         logs:                    # raw lines go through the real parsers
           - source_type: nginx
-            lines: ['203.0.113.9 - - [01/Jan/2026:00:00:00 +0000] "GET /.env HTTP/1.1" 404 0 "-" "curl"']
+            lines: ['203.0.113.9 - - [01/Jan/2026:00:00:00 +0000] "GET /.env HTTP/1.1" 404 0']
 
 Event entries accept `repeat`, `every` (spacing, default 1s), `after` (a gap before the entry)
 and `vary` (field -> list of values cycled across repeats). `source`/`category` default

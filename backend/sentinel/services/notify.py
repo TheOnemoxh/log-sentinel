@@ -10,7 +10,9 @@ log = structlog.get_logger()
 _LEVEL_LABEL = {"critical": "CRITICAL", "high": "HIGH", "medium": "MEDIUM", "low": "LOW"}
 
 
-def format_payload(url: str, alert: dict[str, Any], dashboard_url: str | None = None) -> dict[str, Any]:
+def format_payload(
+    url: str, alert: dict[str, Any], dashboard_url: str | None = None
+) -> dict[str, Any]:
     level = _LEVEL_LABEL.get(alert["severity"], alert["severity"].upper())
     link = f"\n{dashboard_url}/alerts/{alert['id']}" if dashboard_url else ""
     text = f"[{level}] {alert['title']} ({alert['entity']}){link}"
@@ -34,7 +36,9 @@ async def send_webhooks(
         ok = False
         for attempt in range(attempts):
             try:
-                resp = await client.post(url, json=format_payload(url, alert, dashboard_url), timeout=5)
+                resp = await client.post(
+                    url, json=format_payload(url, alert, dashboard_url), timeout=5
+                )
                 if resp.status_code < 500 and resp.status_code != 429:
                     ok = resp.is_success
                     break

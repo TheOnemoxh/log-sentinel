@@ -47,7 +47,9 @@ async def store_events(session: AsyncSession, events: list[Event]) -> None:
         await session.execute(insert(EventRecord), [_row(e) for e in events])
 
 
-async def ensure_partitions(session: AsyncSession, today: date | None = None, ahead: int = 2) -> None:
+async def ensure_partitions(
+    session: AsyncSession, today: date | None = None, ahead: int = 2
+) -> None:
     today = today or datetime.now(UTC).date()
     for offset in range(ahead + 1):
         await session.execute(

@@ -14,9 +14,17 @@ router = APIRouter(prefix="/events", tags=["events"])
 
 def event_out(r: EventRecord) -> EventOut:
     return EventOut(
-        id=r.id, ts=r.ts, source=r.source, host=r.host, category=r.category, action=r.action,
-        outcome=r.outcome, src_ip=str(r.src_ip) if r.src_ip is not None else None, user=r.user,
-        message=r.message, fields=r.fields,
+        id=r.id,
+        ts=r.ts,
+        source=r.source,
+        host=r.host,
+        category=r.category,
+        action=r.action,
+        outcome=r.outcome,
+        src_ip=str(r.src_ip) if r.src_ip is not None else None,
+        user=r.user,
+        message=r.message,
+        fields=r.fields,
     )
 
 
@@ -41,7 +49,11 @@ async def search_events(
     scope = (EventRecord.ts >= start, EventRecord.ts < end, where)
     total = await session.scalar(select(func.count()).select_from(EventRecord).where(*scope)) or 0
     rows = await session.scalars(
-        select(EventRecord).where(*scope).order_by(EventRecord.ts.desc()).offset(offset).limit(limit)
+        select(EventRecord)
+        .where(*scope)
+        .order_by(EventRecord.ts.desc())
+        .offset(offset)
+        .limit(limit)
     )
     span = (end - start).total_seconds()
     step = next(s for s in (60, 300, 900, 3600, 21600, 86400) if span / s <= 120 or s == 86400)

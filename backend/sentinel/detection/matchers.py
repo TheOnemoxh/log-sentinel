@@ -17,7 +17,7 @@ from sentinel.events import Event
 SUPPORTED_MODIFIERS = frozenset(
     {"contains", "startswith", "endswith", "re", "cidr", "all", "gt", "gte", "lt", "lte", "exists"}
 )
-_NUMERIC = {
+_NUMERIC: dict[str, Callable[[float, float], bool]] = {
     "gt": lambda a, b: a > b,
     "gte": lambda a, b: a >= b,
     "lt": lambda a, b: a < b,

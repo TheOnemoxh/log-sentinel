@@ -92,9 +92,10 @@ class Engine:
                 continue
             agg = rule.aggregation
             assert rule.timeframe is not None
-            group = _group(event, agg.group_by)
-            if group is None:
+            agg_group = _group(event, agg.group_by)
+            if agg_group is None:
                 continue
+            group = agg_group
             member = str(event.id)
             if agg.distinct_field:
                 value = event.get(agg.distinct_field)
@@ -107,7 +108,11 @@ class Engine:
                 entity = _key(group) if group else _entity(event, rule)[0]
                 detections.append(
                     Detection(
-                        rule, event, entity, group, count=count,
+                        rule,
+                        event,
+                        entity,
+                        group,
+                        count=count,
                         explanation={
                             "aggregation": f"count({agg.distinct_field or ''})"
                             + (f" by {', '.join(agg.group_by)}" if agg.group_by else ""),
@@ -119,7 +124,9 @@ class Engine:
                 )
         return detections
 
-    async def _correlate(self, corr: Rule, step_rule: Rule, event: Event, ts: float) -> Detection | None:
+    async def _correlate(
+        self, corr: Rule, step_rule: Rule, event: Event, ts: float
+    ) -> Detection | None:
         spec = corr.correlation
         assert spec is not None
         group = _group(event, spec.group_by)
@@ -139,7 +146,10 @@ class Engine:
                 return None
             counts[step.rule_id] = n
         return Detection(
-            corr, event, gkey, group,
+            corr,
+            event,
+            gkey,
+            group,
             count=sum(counts.values()) + 1,
             explanation={"sequence": counts | {step_rule.id: 1}, "timespan_seconds": int(window)},
         )

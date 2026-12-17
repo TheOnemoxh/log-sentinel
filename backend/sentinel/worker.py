@@ -1,6 +1,7 @@
 """Detection worker: stream -> parse -> store -> rules -> alerts -> notifications."""
 
 import asyncio
+import contextlib
 import json
 import os
 import socket
@@ -45,10 +46,8 @@ log = structlog.get_logger()
 def to_event(rec: RawRecord) -> Event:
     event = parse_line(rec.line, rec.source_type, host=rec.host)
     if rec.agent_id:
-        try:
+        with contextlib.suppress(ValueError):
             event.agent_id = uuid.UUID(rec.agent_id)
-        except ValueError:
-            pass
     return event
 
 
@@ -206,7 +205,9 @@ class Worker:
         await self.setup()
         background = [
             asyncio.create_task(self._every(30, self.refresh_rules)),
-            asyncio.create_task(self._every(self.settings.anomaly_interval_seconds, self.run_anomaly_detection)),
+            asyncio.create_task(
+                self._every(self.settings.anomaly_interval_seconds, self.run_anomaly_detection)
+            ),
             asyncio.create_task(self._every(3600, self.maintenance)),
         ]
         try:

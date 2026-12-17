@@ -30,7 +30,9 @@ class Batcher:
             return
         self.buffer.append(
             RawRecord(
-                line=line, source_type="syslog", received_at=datetime.now(UTC).isoformat(),
+                line=line,
+                source_type="syslog",
+                received_at=datetime.now(UTC).isoformat(),
             )
         )
         if len(self.buffer) >= self.size:
@@ -81,7 +83,9 @@ async def read_frames(reader: asyncio.StreamReader) -> list[str] | None:
     return [(first + rest).decode("utf-8", errors="replace")]
 
 
-async def handle_tcp(batcher: Batcher, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+async def handle_tcp(
+    batcher: Batcher, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+) -> None:
     try:
         while (frames := await read_frames(reader)) is not None:
             for line in frames:
@@ -100,7 +104,9 @@ async def serve() -> None:
         lambda: UDPProtocol(batcher), local_addr=(settings.syslog_host, settings.syslog_port)
     )
     server = await asyncio.start_server(
-        lambda r, w: handle_tcp(batcher, r, w), settings.syslog_host, settings.syslog_port,
+        lambda r, w: handle_tcp(batcher, r, w),
+        settings.syslog_host,
+        settings.syslog_port,
         limit=MAX_LINE * 2,
     )
     log.info("syslog.listening", port=settings.syslog_port)

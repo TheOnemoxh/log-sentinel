@@ -73,10 +73,12 @@ class RawQueue:
         )
         if not resp:
             return []
-        _, entries = resp[0]
-        return self._decode(entries)
+        _, entries = resp[0]  # type: ignore[index]
+        return self._decode(entries)  # type: ignore[arg-type]
 
-    async def reclaim(self, consumer: str, idle_ms: int = 60_000, count: int = 500) -> list[tuple[str, RawRecord]]:
+    async def reclaim(
+        self, consumer: str, idle_ms: int = 60_000, count: int = 500
+    ) -> list[tuple[str, RawRecord]]:
         resp = await self.redis.xautoclaim(
             self.stream, self.group, consumer, min_idle_time=idle_ms, start_id="0-0", count=count
         )

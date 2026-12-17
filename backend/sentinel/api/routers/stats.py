@@ -4,9 +4,9 @@ from typing import Any
 from fastapi import APIRouter
 from sqlalchemy import func, select, text
 
+from sentinel.api.deps import CurrentUser, RedisDep, SessionDep
 from sentinel.config import get_settings
 from sentinel.ml.model import AnomalyModel
-from sentinel.api.deps import CurrentUser, RedisDep, SessionDep
 from sentinel.models import Alert, AlertStatus, EventRecord
 from sentinel.services.queue import RawQueue
 
@@ -38,7 +38,8 @@ async def stats(session: SessionDep, redis: RedisDep, _: CurrentUser) -> dict[st
     )
     techniques = await session.execute(
         text(
-            "SELECT t.value, count(*) FROM alerts, jsonb_array_elements_text(alerts.mitre) AS t(value)"
+            "SELECT t.value, count(*) FROM alerts,"
+            " jsonb_array_elements_text(alerts.mitre) AS t(value)"
             " WHERE alerts.last_seen >= :since GROUP BY t.value ORDER BY count(*) DESC"
         ),
         {"since": day_ago},
@@ -58,9 +59,7 @@ async def stats(session: SessionDep, redis: RedisDep, _: CurrentUser) -> dict[st
         "events_last_hour": events_hour or 0,
         "events_per_minute": [{"t": t.isoformat(), "count": c} for t, c in per_minute],
         "open_alerts": {s: c for s, c in open_by_severity},
-        "top_sources": [
-            {"src_ip": i, "alerts": a, "hits": int(h or 0)} for i, a, h in top_ips
-        ],
+        "top_sources": [{"src_ip": i, "alerts": a, "hits": int(h or 0)} for i, a, h in top_ips],
         "techniques": [{"technique": t, "alerts": c} for t, c in techniques],
         "alerts_by_rule": [{"rule_id": r, "title": t, "alerts": c} for r, t, c in by_rule],
         "queue_lag": await RawQueue(redis).lag(),

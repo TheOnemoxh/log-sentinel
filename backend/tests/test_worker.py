@@ -17,7 +17,8 @@ def _ssh(ts: datetime, ip: str, ok: bool = False, user: str = "root") -> RawReco
     verb = "Accepted password" if ok else "Failed password"
     return RawRecord(
         line=f"{stamp} bastion sshd[1]: {verb} for {user} from {ip} port 4 ssh2",
-        source_type="auth", received_at=datetime.now(UTC).isoformat(),
+        source_type="auth",
+        received_at=datetime.now(UTC).isoformat(),
     )
 
 
@@ -70,7 +71,9 @@ async def test_pipeline_stores_events_and_dedups_alerts(redis, sessionmaker, ses
 async def test_closed_alerts_are_not_reopened(redis, sessionmaker, session):
     worker = await _worker(redis, sessionmaker)
     now = datetime.now(UTC).replace(microsecond=0)
-    await RawQueue(redis).publish([_ssh(now - timedelta(seconds=30 - i), "198.51.100.2") for i in range(10)])
+    await RawQueue(redis).publish(
+        [_ssh(now - timedelta(seconds=30 - i), "198.51.100.2") for i in range(10)]
+    )
     await _drain(worker)
     alert = await session.scalar(select(Alert))
     alert.status = "closed_false_positive"
@@ -83,12 +86,20 @@ async def test_closed_alerts_are_not_reopened(redis, sessionmaker, session):
 @respx.mock
 async def test_new_alerts_trigger_webhooks(redis, sessionmaker, monkeypatch):
     settings = get_settings()
-    monkeypatch.setattr(settings, "webhook_urls", ["https://hooks.example.com/x", "https://discord.com/api/webhooks/1/abc"])
+    monkeypatch.setattr(
+        settings,
+        "webhook_urls",
+        ["https://hooks.example.com/x", "https://discord.com/api/webhooks/1/abc"],
+    )
     generic = respx.post("https://hooks.example.com/x").mock(return_value=httpx.Response(204))
-    discord = respx.post("https://discord.com/api/webhooks/1/abc").mock(return_value=httpx.Response(204))
+    discord = respx.post("https://discord.com/api/webhooks/1/abc").mock(
+        return_value=httpx.Response(204)
+    )
     worker = await _worker(redis, sessionmaker, http=httpx.AsyncClient())
     now = datetime.now(UTC).replace(microsecond=0)
-    await RawQueue(redis).publish([_ssh(now - timedelta(seconds=20 - i), "192.0.2.9") for i in range(12)])
+    await RawQueue(redis).publish(
+        [_ssh(now - timedelta(seconds=20 - i), "192.0.2.9") for i in range(12)]
+    )
     await _drain(worker)
     assert generic.call_count == 1  # one new alert, later merges do not notify
     assert json.loads(generic.calls[0].request.content)["alert"]["rule_id"] == "ssh-brute-force"
@@ -154,10 +165,15 @@ def test_to_event_tolerates_bad_agent_id():
 
 async def test_invalid_ip_does_not_break_batch(redis, sessionmaker, session):
     worker = await _worker(redis, sessionmaker)
-    await RawQueue(redis).publish([
-        RawRecord(line='999.1.1.1 - - [17/Dec/2026:06:00:01 +0000] "GET / HTTP/1.1" 200 1 "-" "x"', source_type="nginx"),
-        _ssh(datetime.now(UTC), "10.0.0.1"),
-    ])
+    await RawQueue(redis).publish(
+        [
+            RawRecord(
+                line='999.1.1.1 - - [17/Dec/2026:06:00:01 +0000] "GET / HTTP/1.1" 200 1 "-" "x"',
+                source_type="nginx",
+            ),
+            _ssh(datetime.now(UTC), "10.0.0.1"),
+        ]
+    )
     await _drain(worker)
     rows = list(await session.scalars(select(EventRecord).order_by(EventRecord.source)))
     assert len(rows) == 2

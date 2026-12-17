@@ -34,8 +34,11 @@ async def ingest(
             continue
         records.append(
             RawRecord(
-                line=line, source_type=item.source_type, host=item.host,
-                agent_id=str(agent.id), received_at=now,
+                line=line,
+                source_type=item.source_type,
+                host=item.host,
+                agent_id=str(agent.id),
+                received_at=now,
             )
         )
     accepted = await RawQueue(redis).publish(records)

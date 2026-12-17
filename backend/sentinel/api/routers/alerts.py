@@ -5,6 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
+from sqlalchemy.sql.elements import ColumnElement
 
 from sentinel.api.deps import CurrentUser, SessionDep
 from sentinel.api.routers.events import event_out
@@ -26,7 +27,7 @@ async def list_alerts(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> AlertPage:
-    filters = []
+    filters: list[ColumnElement[bool]] = []
     if status_:
         filters.append(Alert.status.in_(status_))
     if severity:

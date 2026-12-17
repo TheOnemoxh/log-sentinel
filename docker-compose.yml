@@ -1,0 +1,99 @@
+name: log-sentinel
+
+x-backend: &backend
+  build: ./backend
+  restart: unless-stopped
+  environment: &env
+    SENTINEL_ENVIRONMENT: ${SENTINEL_ENVIRONMENT:-development}
+    SENTINEL_DATABASE_URL: postgresql+asyncpg://sentinel:${POSTGRES_PASSWORD:-sentinel}@postgres:5432/sentinel
+    SENTINEL_REDIS_URL: redis://redis:6379/0
+    SENTINEL_JWT_SECRET: ${SENTINEL_JWT_SECRET:-change-me-in-production-please-32b}
+    SENTINEL_CORS_ORIGINS: '["http://localhost:8080"]'
+    SENTINEL_WEBHOOK_URLS: ${SENTINEL_WEBHOOK_URLS:-[]}
+  depends_on:
+    migrate: { condition: service_completed_successfully }
+    redis: { condition: service_healthy }
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sentinel
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sentinel}
+      POSTGRES_DB: sentinel
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sentinel"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+
+  migrate:
+    build: ./backend
+    command: ["alembic", "upgrade", "head"]
+    environment: *env
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *backend
+    command: ["sentinel", "api"]
+    ports: ["127.0.0.1:8000:8000"]
+
+  worker:
+    <<: *backend
+    command: ["sentinel", "worker"]
+
+  syslog:
+    <<: *backend
+    command: ["sentinel", "syslog"]
+    # Bound to localhost: ship remote logs through the agent over HTTPS instead.
+    ports: ["127.0.0.1:5514:5514/udp", "127.0.0.1:5514:5514/tcp"]
+
+  dashboard:
+    build: ./frontend
+    restart: unless-stopped
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on: [api]
+
+  # Demo data: `docker compose --profile demo up` seeds users and streams attacks.
+  seed:
+    <<: *backend
+    profiles: [demo]
+    restart: "no"
+    command:
+      - sh
+      - -c
+      - >-
+        sentinel seed --admin-password "$${ADMIN_PASSWORD}" --analyst-password "$${ANALYST_PASSWORD}"
+        --key-file /shared/agent.key
+    environment:
+      <<: *env
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin-change-me}
+      ANALYST_PASSWORD: ${ANALYST_PASSWORD:-sentinel-demo-2026}
+    volumes: [shared:/shared]
+    user: root
+
+  simulator:
+    <<: *backend
+    profiles: [demo]
+    command: ["sh", "-c", "sentinel simulate --url http://api:8000 --key \"$$(cat /shared/agent.key)\""]
+    volumes: [shared:/shared:ro]
+    user: root
+    depends_on:
+      seed: { condition: service_completed_successfully }
+      api: { condition: service_healthy }
+
+volumes:
+  pgdata:
+  redisdata:
+  shared:

@@ -26,8 +26,9 @@ class Tail:
     source_type: str
     inode: int | None = None
     offset: int = 0
-    partial: str = ""
+    partial: bytes = b""
     pending: list[str] = field(default_factory=list)
+    acked: int = 0  # offset of the last byte the server accepted
 
     def read_new(self) -> list[str]:
         try:
@@ -35,17 +36,23 @@ class Tail:
         except FileNotFoundError:
             return []
         if self.inode != st.st_ino or st.st_size < self.offset:
-            self.inode, self.offset, self.partial = st.st_ino, 0, ""  # rotated or truncated
+            self.inode, self.offset, self.partial = st.st_ino, 0, b""  # rotated or truncated
         if st.st_size == self.offset:
             return []
         with self.path.open("rb") as fh:
             fh.seek(self.offset)
             chunk = fh.read(1_000_000)
             self.offset += len(chunk)
-        text = self.partial + chunk.decode("utf-8", errors="replace")
-        lines = text.split("\n")
-        self.partial = lines.pop()
+        raw = self.partial + chunk
+        complete, _, self.partial = raw.rpartition(b"\n")
+        if not _:
+            return []
+        lines = complete.decode("utf-8", errors="replace").split("\n")
         return [line for line in lines if line.strip()]
+
+    def mark_sent(self) -> None:
+        # A trailing half-written line is read again after a restart.
+        self.acked = self.offset - len(self.partial)
 
 
 class Agent:
@@ -76,9 +83,10 @@ class Agent:
             saved = state.get(str(tail.path))
             if saved:
                 tail.inode, tail.offset = saved["inode"], saved["offset"]
+                tail.acked = tail.offset
 
     def save_state(self) -> None:
-        state = {str(t.path): {"inode": t.inode, "offset": t.offset} for t in self.tails}
+        state = {str(t.path): {"inode": t.inode, "offset": t.acked} for t in self.tails}
         tmp = self.state_file.with_suffix(".tmp")
         tmp.write_text(json.dumps(state))
         os.replace(tmp, self.state_file)
@@ -109,8 +117,9 @@ class Agent:
             if not tail.pending:
                 tail.pending = tail.read_new()
             n = len(tail.pending)
-            if n and self.send(tail):
+            if self.send(tail):
                 sent += n
+                tail.mark_sent()
         self.save_state()
         return sent
 
@@ -131,7 +140,9 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Ship log files to Log Sentinel")
     parser.add_argument("--url", required=True)
     parser.add_argument("--key", default=os.environ.get("SENTINEL_AGENT_KEY"))
-    parser.add_argument("--file", action="append", required=True, help="path:source_type (auth|nginx|syslog)")
+    parser.add_argument(
+        "--file", action="append", required=True, help="path:source_type (auth|nginx|syslog)"
+    )
     parser.add_argument("--state", default=str(Path.home() / ".sentinel-agent.json"))
     parser.add_argument("--interval", type=float, default=2.0)
     args = parser.parse_args(argv)

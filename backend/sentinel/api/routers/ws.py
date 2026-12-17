@@ -25,9 +25,10 @@ async def alerts_ws(websocket: WebSocket) -> None:
         with contextlib.suppress(RuntimeError):
             await websocket.close(code=4401)
         return
-    await websocket.send_json({"type": "ready"})
     pubsub = websocket.app.state.redis.pubsub()
     await pubsub.subscribe(get_settings().alerts_channel)
+    # Subscribed before saying ready, so no alert published after "ready" is missed.
+    await websocket.send_json({"type": "ready"})
 
     async def forward() -> None:
         async for message in pubsub.listen():

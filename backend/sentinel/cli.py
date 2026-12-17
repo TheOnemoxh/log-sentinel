@@ -5,17 +5,37 @@ import asyncio
 import json
 import sys
 import time
+from collections.abc import Coroutine
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from sentinel.config import get_settings
+
+
+def _run_db[T](coro: Coroutine[Any, Any, T]) -> T:
+    """Run a coroutine that uses the database, then close the pool bound to its event loop."""
+    from sentinel.db import get_engine, get_sessionmaker
+
+    async def wrapper() -> T:
+        try:
+            return await coro
+        finally:
+            await get_engine().dispose()
+            get_sessionmaker.cache_clear()
+            get_engine.cache_clear()
+
+    return asyncio.run(wrapper())
 
 
 def _cmd_api(args: argparse.Namespace) -> None:
     import uvicorn
 
     uvicorn.run(
-        "sentinel.api.main:app", host=args.host, port=args.port, proxy_headers=True,
+        "sentinel.api.main:app",
+        host=args.host,
+        port=args.port,
+        proxy_headers=True,
         forwarded_allow_ips="*",
     )
 
@@ -44,12 +64,14 @@ async def _create_user(email: str, name: str, password: str, role: str) -> bool:
     async with get_sessionmaker().begin() as session:
         if await session.scalar(select(User).where(User.email == email.lower())):
             return False
-        session.add(User(email=email.lower(), name=name, password_hash=hash_secret(password), role=role))
+        session.add(
+            User(email=email.lower(), name=name, password_hash=hash_secret(password), role=role)
+        )
     return True
 
 
-async def _create_agent(name: str) -> str | None:
-    from sqlalchemy import select
+async def _create_agent(name: str, replace: bool = False) -> str | None:
+    from sqlalchemy import delete, select
 
     from sentinel.db import get_sessionmaker
     from sentinel.models import Agent
@@ -57,19 +79,21 @@ async def _create_agent(name: str) -> str | None:
 
     async with get_sessionmaker().begin() as session:
         if await session.scalar(select(Agent).where(Agent.name == name)):
-            return None
+            if not replace:
+                return None
+            await session.execute(delete(Agent).where(Agent.name == name))
         key, prefix = generate_api_key()
         session.add(Agent(name=name, key_prefix=prefix, key_hash=hash_secret(key)))
     return key
 
 
 def _cmd_create_user(args: argparse.Namespace) -> None:
-    created = asyncio.run(_create_user(args.email, args.name, args.password, args.role))
+    created = _run_db(_create_user(args.email, args.name, args.password, args.role))
     print("created" if created else "already exists")
 
 
 def _cmd_create_agent(args: argparse.Namespace) -> None:
-    key = asyncio.run(_create_agent(args.name))
+    key = _run_db(_create_agent(args.name))
     if key is None:
         sys.exit(f"agent {args.name!r} already exists")
     print(key)
@@ -86,7 +110,10 @@ def _simulated_windows(hours: float, seed: int, attacks: int) -> tuple[list, lis
         lines = sim.mixed(start, timedelta(hours=hours), attacks=attacks)
     else:
         lines = sim.normal(start, timedelta(hours=hours))
-    events = [parse_line(s.line, s.source_type, host=s.host, now=s.ts + timedelta(seconds=1)) for s in lines]
+    events = [
+        parse_line(s.line, s.source_type, host=s.host, now=s.ts + timedelta(seconds=1))
+        for s in lines
+    ]
     windows = featurize(events, get_settings().anomaly_interval_seconds)
     return windows, [w.src_ip.startswith(ATTACKER_NETS) for w in windows]
 
@@ -104,7 +131,10 @@ def _cmd_train(args: argparse.Namespace) -> None:
     print(json.dumps(report, indent=2))
     if args.report:
         Path(args.report).write_text(json.dumps(report, indent=2) + "\n")
-    print(f"saved {path} (precision {metrics['precision']}, recall {metrics['recall']})", file=sys.stderr)
+    print(
+        f"saved {path} (precision {metrics['precision']}, recall {metrics['recall']})",
+        file=sys.stderr,
+    )
 
 
 def _cmd_test_rules(args: argparse.Namespace) -> None:
@@ -120,7 +150,10 @@ def _cmd_test_rules(args: argparse.Namespace) -> None:
                 total += 1
                 if not result.passed:
                     failures += 1
-                    print(f"FAIL {rule.id}: {result.name} (expected {result.expected}, got {result.detections})")
+                    print(
+                        f"FAIL {rule.id}: {result.name} "
+                        f"(expected {result.expected}, got {result.detections})"
+                    )
                 elif args.verbose:
                     print(f"ok   {rule.id}: {result.name}")
         alerting = sum(1 for r in rules if r.generate)
@@ -147,11 +180,20 @@ def _cmd_simulate(args: argparse.Namespace) -> None:
         if time.monotonic() >= next_attack:
             attack = sim.random_attack(now)
             lines += attack
-            print(f"{now:%H:%M:%S} attack: {attack[0].scenario} from {attack[0].src_ip or attack[0].host}", file=sys.stderr)
+            print(
+                f"{now:%H:%M:%S} attack: {attack[0].scenario} "
+                f"from {attack[0].src_ip or attack[0].host}",
+                file=sys.stderr,
+            )
             next_attack = time.monotonic() + args.attack_every * sim.rng.uniform(0.7, 1.3)
         lines = [s for s in lines if s.ts <= now + timedelta(seconds=args.tick)]
         for i in range(0, len(lines), 500):
-            body = {"events": [{"line": s.line, "source_type": s.source_type, "host": s.host} for s in lines[i : i + 500]]}
+            body = {
+                "events": [
+                    {"line": s.line, "source_type": s.source_type, "host": s.host}
+                    for s in lines[i : i + 500]
+                ]
+            }
             try:
                 client.post(url, json=body, headers=headers).raise_for_status()
             except httpx.HTTPError as exc:
@@ -170,7 +212,7 @@ def _cmd_retention(_: argparse.Namespace) -> None:
             await ensure_partitions(session)
             return await drop_old_partitions(session, get_settings().retention_days)
 
-    print(asyncio.run(run()))
+    print(_run_db(run()))
 
 
 def _cmd_seed(args: argparse.Namespace) -> None:
@@ -179,16 +221,19 @@ def _cmd_seed(args: argparse.Namespace) -> None:
     async def run() -> None:
         await _create_user(args.admin_email, "Admin", args.admin_password, "admin")
         await _create_user(args.analyst_email, "Demo Analyst", args.analyst_password, "analyst")
-        key = await _create_agent("simulator")
-        if key:
-            out = Path(args.key_file) if args.key_file else None
-            if out:
-                out.write_text(key)
-                out.chmod(0o600)
-            else:
-                print(key)
+        out = Path(args.key_file) if args.key_file else None
+        if out and out.exists():
+            return  # already seeded
+        # Without a saved key the old one is unrecoverable (only its hash is stored): rotate it.
+        key = await _create_agent("simulator", replace=True)
+        assert key is not None
+        if out:
+            out.write_text(key)
+            out.chmod(0o600)
+        else:
+            print(key)
 
-    asyncio.run(run())
+    _run_db(run())
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -247,7 +292,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--once", action="store_true")
     p.set_defaults(fn=_cmd_simulate)
 
-    sub.add_parser("retention", help="create upcoming partitions, drop expired ones").set_defaults(fn=_cmd_retention)
+    sub.add_parser("retention", help="create upcoming partitions, drop expired ones").set_defaults(
+        fn=_cmd_retention
+    )
     return parser
 
 

@@ -45,7 +45,10 @@ def create_access_token(user_id: uuid.UUID, role: str) -> str:
 
 def decode_access_token(token: str) -> dict[str, Any]:
     return jwt.decode(
-        token, get_settings().jwt_secret, algorithms=[_ALGORITHM], options={"require": ["exp", "sub"]}
+        token,
+        get_settings().jwt_secret,
+        algorithms=[_ALGORITHM],
+        options={"require": ["exp", "sub"]},
     )
 
 

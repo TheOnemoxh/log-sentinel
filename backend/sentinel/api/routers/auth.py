@@ -41,7 +41,9 @@ async def create_user(body: UserIn, session: SessionDep, _: AdminUser) -> User:
     if exists:
         raise HTTPException(status.HTTP_409_CONFLICT, "Email already registered")
     user = User(
-        email=body.email.lower(), name=body.name, password_hash=hash_secret(body.password),
+        email=body.email.lower(),
+        name=body.name,
+        password_hash=hash_secret(body.password),
         role=body.role,
     )
     session.add(user)

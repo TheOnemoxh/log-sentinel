@@ -24,7 +24,11 @@ def parse_line(
             event = parse_record(record)
     if event is None:
         event = Event(
-            ts=now, source=source_type, category="other", action="unparsed", message=line,
+            ts=now,
+            source=source_type,
+            category="other",
+            action="unparsed",
+            message=line,
             host=host,
         )
     return event

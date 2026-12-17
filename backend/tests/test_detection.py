@@ -32,7 +32,9 @@ CASES = [(r, i) for r in ALL_RULES for i in range(len(r.tests))]
 async def test_rule_file_cases(rule, index):
     results = await run_rule_tests(rule, ALL_RULES)
     result = results[index]
-    assert result.passed, f"{rule.id}: {result.name} expected {result.expected}, got {result.detections}"
+    assert result.passed, (
+        f"{rule.id}: {result.name} expected {result.expected}, got {result.detections}"
+    )
 
 
 def test_every_alerting_rule_has_positive_and_negative_tests():
@@ -129,7 +131,12 @@ def test_condition_language():
     assert not them(ev(user="a"))
     _, agg = compile_condition("a | count(user) by src_ip, host > 3", sels)
     assert agg is not None
-    assert (agg.distinct_field, agg.group_by, agg.op, agg.threshold) == ("user", ("src_ip", "host"), ">", 3)
+    assert (agg.distinct_field, agg.group_by, agg.op, agg.threshold) == (
+        "user",
+        ("src_ip", "host"),
+        ">",
+        3,
+    )
     assert agg.satisfied(4) and not agg.satisfied(3)
 
 
@@ -254,7 +261,8 @@ async def test_events_missing_group_fields_are_ignored():
     engine = Engine(ALL_RULES)
     for i in range(20):
         assert not [
-            d for d in await engine.process(ev(outcome="failure", ts=T0 + timedelta(seconds=i)))
+            d
+            for d in await engine.process(ev(outcome="failure", ts=T0 + timedelta(seconds=i)))
             if d.rule.id == "ssh-brute-force"
         ]
 
@@ -271,8 +279,12 @@ async def test_correlation_with_redis_store(redis):
     engine = Engine(ALL_RULES, store=RedisWindowStore(redis))
     found = []
     for i in range(5):
-        found += await engine.process(ev(outcome="failure", user="u", src_ip="198.51.100.1", ts=T0 + timedelta(seconds=i)))
-    found += await engine.process(ev(outcome="success", user="u", src_ip="198.51.100.1", ts=T0 + timedelta(seconds=9)))
+        found += await engine.process(
+            ev(outcome="failure", user="u", src_ip="198.51.100.1", ts=T0 + timedelta(seconds=i))
+        )
+    found += await engine.process(
+        ev(outcome="success", user="u", src_ip="198.51.100.1", ts=T0 + timedelta(seconds=9))
+    )
     corr = [d for d in found if d.rule.id == "ssh-success-after-failures"]
     assert len(corr) == 1
     assert corr[0].explanation["sequence"] == {"ssh-login-failed": 5, "ssh-login-success": 1}
