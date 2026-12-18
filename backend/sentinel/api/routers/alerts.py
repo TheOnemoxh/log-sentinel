@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 from sqlalchemy.sql.elements import ColumnElement
 
-from sentinel.api.deps import CurrentUser, SessionDep
+from sentinel.api.deps import AnalystUser, CurrentUser, SessionDep
 from sentinel.api.routers.events import event_out
 from sentinel.models import Alert, AlertComment, EventRecord, User
 from sentinel.schemas import AlertDetail, AlertOut, AlertPage, AlertPatch, CommentIn, CommentOut
@@ -82,7 +82,7 @@ async def get_alert(alert_id: uuid.UUID, session: SessionDep, _: CurrentUser) ->
 
 @router.patch("/{alert_id}", response_model=AlertDetail)
 async def update_alert(
-    alert_id: uuid.UUID, body: AlertPatch, session: SessionDep, user: CurrentUser
+    alert_id: uuid.UUID, body: AlertPatch, session: SessionDep, user: AnalystUser
 ) -> AlertDetail:
     alert = await session.get(Alert, alert_id, with_for_update=True)
     if alert is None:
@@ -108,7 +108,7 @@ async def update_alert(
 
 @router.post("/{alert_id}/comments", response_model=CommentOut, status_code=201)
 async def add_comment(
-    alert_id: uuid.UUID, body: CommentIn, session: SessionDep, user: CurrentUser
+    alert_id: uuid.UUID, body: CommentIn, session: SessionDep, user: AnalystUser
 ) -> CommentOut:
     if await session.get(Alert, alert_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Alert not found")

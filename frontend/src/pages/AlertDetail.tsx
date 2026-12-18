@@ -1,3 +1,4 @@
+import { useAuth } from '../lib/auth'
 import { useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router'
 import { EventRow } from '../components/EventRow'
@@ -64,6 +65,8 @@ export function AlertDetail() {
   const comment = useComment(id)
   const { data: users } = useUsers()
   const [body, setBody] = useState('')
+  const { user } = useAuth()
+  const canTriage = user?.role !== 'viewer'
 
   if (error) return <ErrorNote error={error} />
   if (!alert) return null
@@ -92,7 +95,10 @@ export function AlertDetail() {
         {alert.description && <p className="max-w-3xl text-sm text-muted">{alert.description}</p>}
       </header>
 
-      <div className="flex flex-wrap items-center gap-2">
+      {!canTriage && (
+        <p className="text-sm text-muted">Read-only demo account: you can explore everything, but triage actions are disabled.</p>
+      )}
+      {canTriage && <div className="flex flex-wrap items-center gap-2">
         {isOpen(alert.status) ? (
           <>
             {alert.status === 'new' && <Button variant="primary" onClick={() => setStatus('investigating')}>Start investigating</Button>}
@@ -114,7 +120,7 @@ export function AlertDetail() {
             {users?.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
           </select>
         </label>
-      </div>
+      </div>}
       <ErrorNote error={update.error} />
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
@@ -137,7 +143,7 @@ export function AlertDetail() {
               ))}
               {!alert.comments.length && <li className="text-sm text-muted">No notes yet. Status: {STATUS_LABEL[alert.status]}.</li>}
             </ol>
-            <form onSubmit={submit} className="space-y-2 border-t border-line p-4">
+            {canTriage && <form onSubmit={submit} className="space-y-2 border-t border-line p-4">
               <textarea
                 id="comment"
                 value={body}
@@ -147,7 +153,7 @@ export function AlertDetail() {
                 className="w-full rounded-md border border-line bg-bg px-3 py-2 text-base sm:text-sm"
               />
               <Button type="submit" disabled={comment.isPending || !body.trim()}>Add note</Button>
-            </form>
+            </form>}
           </Panel>
         </div>
       </div>

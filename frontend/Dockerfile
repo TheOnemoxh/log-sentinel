@@ -4,6 +4,9 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY . .
+# Optional "email:password" of a read-only demo account, shown on the login page.
+ARG VITE_DEMO_LOGIN=""
+ENV VITE_DEMO_LOGIN=$VITE_DEMO_LOGIN
 RUN npm run build
 
 FROM nginxinc/nginx-unprivileged:1.29-alpine

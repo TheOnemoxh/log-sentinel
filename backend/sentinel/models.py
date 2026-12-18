@@ -35,6 +35,7 @@ class Base(DeclarativeBase):
 class Role(StrEnum):
     admin = "admin"
     analyst = "analyst"
+    viewer = "viewer"  # read-only: public demo accounts
 
 
 class AlertStatus(StrEnum):

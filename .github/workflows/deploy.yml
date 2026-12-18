@@ -1,0 +1,58 @@
+name: Deploy demo
+
+on:
+  workflow_run:
+    workflows: [CI]
+    branches: [main]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-demo
+  cancel-in-progress: false
+
+env:
+  # Shared Oracle Cloud VM; Orders Platform's Caddy proxies sentinel.<domain> to port 8090.
+  DEMO_HOST: "157.137.213.33"
+  DEMO_USER: ubuntu
+  DEMO_DIR: /opt/log-sentinel
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - name: Check configuration
+        id: config
+        env:
+          KEY: ${{ secrets.DEMO_SSH_KEY }}
+        run: |
+          if [[ -z "$DEMO_HOST" || -z "$KEY" ]]; then
+            echo "::notice::DEMO_HOST or DEMO_SSH_KEY is not set; skipping deploy."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Set up SSH
+        if: steps.config.outputs.ready == 'true'
+        env:
+          KEY: ${{ secrets.DEMO_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H "$DEMO_HOST" >> ~/.ssh/known_hosts
+      - name: Copy the code
+        if: steps.config.outputs.ready == 'true'
+        run: |
+          ssh "$DEMO_USER@$DEMO_HOST" "sudo mkdir -p $DEMO_DIR && sudo chown $DEMO_USER: $DEMO_DIR"
+          rsync -az --delete --exclude .git --exclude node_modules --exclude .env ./ "$DEMO_USER@$DEMO_HOST:$DEMO_DIR/"
+      - name: Build and start
+        if: steps.config.outputs.ready == 'true'
+        run: ssh "$DEMO_USER@$DEMO_HOST" "$DEMO_DIR/deploy/deploy.sh"

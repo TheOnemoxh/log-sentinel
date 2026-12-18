@@ -1,6 +1,6 @@
 export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'informational'
 export type AlertStatus = 'new' | 'investigating' | 'closed_true_positive' | 'closed_false_positive'
-export type Role = 'admin' | 'analyst'
+export type Role = 'admin' | 'analyst' | 'viewer'
 
 export interface User {
   id: string

@@ -7,6 +7,8 @@
 ![Redis Streams](https://img.shields.io/badge/Redis-Streams-dc382d)
 ![React 19](https://img.shields.io/badge/React-19-149eca)
 
+**Live demo:** <https://sentinel.157-137-213-33.sslip.io> (read-only account `demo@sentinel.local` / `sentinel-demo-2026`, with simulated attacks arriving every few minutes)
+
 **Log Sentinel is a lightweight SIEM.** It collects Linux auth logs and nginx access logs, normalizes them into one event schema, runs Sigma-style detection rules and an anomaly model over every event as it arrives, and gives analysts a console to triage the resulting alerts.
 
 It is small enough to run on one free VM, but built the way a real detection pipeline is: a durable queue between ingestion and detection, sliding windows shared across workers, rules that ship with their own tests, and every alert mapped to MITRE ATT&CK.
@@ -178,6 +180,10 @@ sentinel-agent --url https://your-server --key lsk_... \
   --file /var/log/auth.log:auth --file /var/log/nginx/access.log:nginx
 ```
 
+### Public demo deployment
+
+[`deploy/`](deploy) holds the setup for a small shared VM: [`compose.demo.yml`](deploy/compose.demo.yml) adds memory limits, log rotation and a read-only `demo@sentinel.local` account shown on the login page, and [`deploy.sh`](deploy/deploy.sh) generates the secrets on first run. The [Deploy demo](.github/workflows/deploy.yml) workflow copies the code over SSH and rebuilds after CI passes on `main`.
+
 ### Development without Docker
 
 ```bash
@@ -237,7 +243,7 @@ Log Sentinel stores attacker-controlled text, so it treats every log line as hos
 - Log content is rendered only as text in the console (no HTML), with a strict Content-Security-Policy from nginx.
 - The search language compiles to parameterized SQL; field names are validated against an allow-list pattern.
 - Agent API keys and user passwords are Argon2 hashes; ingest is rate-limited per key and caps batch size, line length and body size.
-- Analysts can read and triage; only admins can toggle rules or manage users and agents.
+- Three roles: viewers can only read (the public demo account), analysts can also triage, and only admins can toggle rules or manage users and agents.
 - In production the API refuses to start with the default JWT secret. Syslog is bound to localhost in Compose: remote machines ship logs through the authenticated HTTPS agent.
 
 Known limitations: one tenant only; the JWT lives in `sessionStorage` for 8 hours with no refresh token; syslog has no authentication (by design of the protocol), which is why it is not exposed.
