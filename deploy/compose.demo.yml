@@ -8,22 +8,29 @@ x-ops: &ops
     driver: json-file
     options: {max-size: "10m", max-file: "3"}
 
+# XACK does not remove entries, so the stream always grows to its cap. The default cap of
+# 1M entries needs about 230 MB, which got Redis OOM-killed on the VM.
+x-stream-cap: &stream-cap
+  SENTINEL_STREAM_MAXLEN: "50000"
+
 services:
   postgres:
     <<: *ops
     mem_limit: 512m
   redis:
     <<: *ops
-    mem_limit: 256m
+    mem_limit: 512m
   api:
     <<: *ops
     mem_limit: 384m
+    environment: *stream-cap
   worker:
     <<: *ops
     mem_limit: 512m
   syslog:
     <<: *ops
     mem_limit: 128m
+    environment: *stream-cap
   simulator:
     <<: *ops
     mem_limit: 128m
