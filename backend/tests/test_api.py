@@ -37,16 +37,31 @@ async def test_login_and_me(app_client, admin):
     assert me.json()["role"] == "admin"
 
 
-async def test_login_is_rate_limited(app_client, admin):
+async def test_login_is_rate_limited_per_ip(app_client, admin):
     codes = [
         (
             await app_client.post(
-                "/api/v1/auth/login", json={"email": "admin@example.com", "password": "x"}
+                "/api/v1/auth/login", json={"email": f"user{i}@example.com", "password": "x"}
             )
         ).status_code
-        for _ in range(11)
+        for i in range(11)
     ]
     assert codes[-1] == 429 and set(codes[:10]) == {401}
+
+
+async def test_account_locks_after_repeated_failures(app_client, admin, redis):
+    login = {"email": "admin@example.com", "password": "x"}
+    codes = [
+        (await app_client.post("/api/v1/auth/login", json=login)).status_code for _ in range(6)
+    ]
+    assert codes[:5] == [401] * 5 and codes[5] == 429
+    # Locked even with the right password, and from a different client address.
+    await redis.delete(*[k async for k in redis.scan_iter("sentinel:rl:*")])
+    good = {"email": "admin@example.com", "password": "correct horse battery"}
+    locked = await app_client.post("/api/v1/auth/login", json=good)
+    assert locked.status_code == 429 and "Retry-After" in locked.headers
+    await redis.delete("sentinel:loginfail:admin@example.com")
+    assert (await app_client.post("/api/v1/auth/login", json=good)).status_code == 200
 
 
 async def test_auth_required_and_bad_tokens(app_client, analyst):
@@ -109,7 +124,7 @@ async def test_agent_lifecycle_and_ingest(app_client, admin, analyst, redis, ses
     }
     resp = await app_client.post("/api/v1/ingest", json=body, headers={"X-API-Key": key})
     assert resp.status_code == 202
-    assert resp.json() == {"accepted": 1, "rejected": 2}
+    assert resp.json() == {"accepted": 1, "rejected": 2, "duplicate": False}
     queue = RawQueue(redis)
     await queue.ensure_group()
     msgs = await queue.read("t", block_ms=10)

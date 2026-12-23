@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import json
+import os
 import sys
 import time
 from collections.abc import Coroutine
@@ -36,7 +37,9 @@ def _cmd_api(args: argparse.Namespace) -> None:
         host=args.host,
         port=args.port,
         proxy_headers=True,
-        forwarded_allow_ips="*",
+        # Only the reverse proxy may set the client address; anyone else could spoof
+        # X-Forwarded-For and dodge the per-IP login limit.
+        forwarded_allow_ips=get_settings().forwarded_allow_ips,
     )
 
 
@@ -170,7 +173,8 @@ def _cmd_simulate(args: argparse.Namespace) -> None:
 
     sim = Simulator(args.seed)
     client = httpx.Client(timeout=10)
-    headers = {"X-API-Key": args.key}
+    api_key = Path(args.key_file).read_text().strip() if args.key_file else args.key
+    headers = {"X-API-Key": api_key}
     url = args.url.rstrip("/") + "/api/v1/ingest"
     next_attack = time.monotonic() + args.first_attack
     pending: list[SimLine] = []  # attacks last minutes: hold each line until its timestamp
@@ -218,20 +222,36 @@ def _cmd_retention(_: argparse.Namespace) -> None:
     print(_run_db(run()))
 
 
+def _secret(value: str | None, env_name: str | None, what: str) -> str:
+    """A secret from an environment variable (kept out of `ps`) or, for local use, an argument."""
+    if env_name:
+        value = os.environ.get(env_name)
+    if not value:
+        sys.exit(f"{what} is required (--*-password-env NAME or --*-password)")
+    return value
+
+
 def _cmd_seed(args: argparse.Namespace) -> None:
     """Demo users plus an agent for the simulator. Prints the agent key once."""
 
+    admin = _secret(args.admin_password, args.admin_password_env, "admin password")
+    analyst = _secret(args.analyst_password, args.analyst_password_env, "analyst password")
+    viewer = args.viewer_password or (
+        os.environ.get(args.viewer_password_env) if args.viewer_password_env else None
+    )
+
     async def run() -> None:
-        await _create_user(args.admin_email, "Admin", args.admin_password, "admin")
-        await _create_user(args.analyst_email, "Demo Analyst", args.analyst_password, "analyst")
-        if args.viewer_password:
-            await _create_user(args.viewer_email, "Demo Viewer", args.viewer_password, "viewer")
+        await _create_user(args.admin_email, "Admin", admin, "admin")
+        await _create_user(args.analyst_email, "Demo Analyst", analyst, "analyst")
+        if viewer:
+            await _create_user(args.viewer_email, "Demo Viewer", viewer, "viewer")
         out = Path(args.key_file) if args.key_file else None
         if out and out.exists():
             return  # already seeded
         # Without a saved key the old one is unrecoverable (only its hash is stored): rotate it.
         key = await _create_agent("simulator", replace=True)
-        assert key is not None
+        if key is None:
+            raise RuntimeError("could not create the simulator agent")
         if out:
             out.write_text(key)
             out.chmod(0o600)
@@ -265,11 +285,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("seed", help="create demo users and the simulator agent")
     p.add_argument("--admin-email", default="admin@sentinel.local")
-    p.add_argument("--admin-password", required=True)
+    p.add_argument("--admin-password")
+    p.add_argument("--admin-password-env", help="read the admin password from this variable")
     p.add_argument("--analyst-email", default="analyst@sentinel.local")
-    p.add_argument("--analyst-password", required=True)
+    p.add_argument("--analyst-password")
+    p.add_argument("--analyst-password-env")
     p.add_argument("--viewer-email", default="demo@sentinel.local")
     p.add_argument("--viewer-password", help="also create a read-only account")
+    p.add_argument("--viewer-password-env")
     p.add_argument("--key-file", help="write the simulator agent key here instead of stdout")
     p.set_defaults(fn=_cmd_seed)
 
@@ -290,7 +313,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("simulate", help="send live simulated traffic and attacks to an API")
     p.add_argument("--url", default="http://localhost:8000")
-    p.add_argument("--key", required=True)
+    key = p.add_mutually_exclusive_group(required=True)
+    key.add_argument("--key")
+    key.add_argument("--key-file", help="read the agent key from this file")
     p.add_argument("--tick", type=float, default=2.0)
     p.add_argument("--rps", type=float, default=2.0)
     p.add_argument("--attack-every", type=float, default=180)
