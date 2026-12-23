@@ -52,14 +52,35 @@ log = structlog.get_logger()
 _EVENT_NS = uuid.UUID("6f0c3a8e-5b7d-4c1e-9a2f-3d4e5f607182")
 
 
-def to_event(rec: RawRecord, message_id: str | None = None) -> Event:
-    event = parse_line(rec.line, rec.source_type, host=rec.host)
+def to_event(
+    rec: RawRecord, message_id: str | None = None, settings: Settings | None = None
+) -> Event:
+    settings = settings or get_settings()
+    received = _received(rec)
+    event = parse_line(rec.line, rec.source_type, host=rec.host, now=received)
+    # The timestamp comes from the log line, which the sender controls. One far in the future
+    # would land outside every partition and wipe sliding windows; one far in the past would
+    # be dropped by retention at once. Use the receive time and keep the original.
+    skew = timedelta(minutes=settings.max_clock_skew_minutes)
+    if not received - timedelta(days=settings.max_event_age_days) <= event.ts <= received + skew:
+        event.fields["event.original_ts"] = event.ts.isoformat()
+        event.ts = received
     if message_id:
         event.id = uuid.uuid5(_EVENT_NS, message_id)
     if rec.agent_id:
         with contextlib.suppress(ValueError):
             event.agent_id = uuid.UUID(rec.agent_id)
     return event
+
+
+def _received(rec: RawRecord) -> datetime:
+    if not rec.received_at:
+        return datetime.now(UTC)
+    try:
+        ts = datetime.fromisoformat(rec.received_at)
+    except ValueError:
+        return datetime.now(UTC)
+    return ts if ts.tzinfo else ts.replace(tzinfo=UTC)
 
 
 class Worker:
@@ -127,7 +148,7 @@ class Worker:
         received = {}
         events: list[Event] = []
         for mid, rec in messages:
-            event = to_event(rec, mid)
+            event = to_event(rec, mid, self.settings)
             events.append(event)
             if rec.received_at:
                 received[event.id] = datetime.fromisoformat(rec.received_at)
