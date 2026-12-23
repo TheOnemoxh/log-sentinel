@@ -9,23 +9,27 @@ from sentinel.parsers.syslog import SyslogRecord
 
 _IP = r"(?P<ip>[0-9a-fA-F:.]+)"
 
+# sshd logs the user name exactly as the client sent it, so it can contain " from <ip> port
+# <n>". Patterns are anchored at the end and take the user greedily: the *last* "from <ip>
+# port <n>" is the one sshd wrote, and a crafted user name cannot spoof the source address.
+_TAIL = r"(?: ssh2)?(?:: .*)?(?: \[preauth\])?\s*$"
 _SSH_FAILED = re.compile(
-    rf"Failed (?P<method>password|publickey|keyboard-interactive/pam) for "
-    rf"(?P<invalid>invalid user )?(?P<user>\S*) from {_IP} port (?P<port>\d+)"
+    rf"^Failed (?P<method>password|publickey|keyboard-interactive/pam) for "
+    rf"(?P<invalid>invalid user )?(?P<user>.*) from {_IP} port (?P<port>\d+){_TAIL}"
 )
 _SSH_ACCEPTED = re.compile(
-    rf"Accepted (?P<method>password|publickey|keyboard-interactive/pam) for (?P<user>\S+) "
-    rf"from {_IP} port (?P<port>\d+)"
+    rf"^Accepted (?P<method>password|publickey|keyboard-interactive/pam) for (?P<user>\S+) "
+    rf"from {_IP} port (?P<port>\d+){_TAIL}"
 )
-_SSH_INVALID = re.compile(rf"Invalid user (?P<user>\S*) from {_IP}(?: port (?P<port>\d+))?")
+_SSH_INVALID = re.compile(rf"^Invalid user (?P<user>.*) from {_IP}(?: port (?P<port>\d+))?{_TAIL}")
 _SSH_MAX_AUTH = re.compile(
-    rf"(?:error: )?maximum authentication attempts exceeded for (?:invalid user )?"
-    rf"(?P<user>\S+) from {_IP}"
+    rf"^(?:error: )?maximum authentication attempts exceeded for (?:invalid user )?"
+    rf"(?P<user>.*) from {_IP}(?: port \d+)?{_TAIL}"
 )
 _SSH_DISCONNECT = re.compile(
-    r"(?:Disconnected from|Connection closed by)"
-    r"(?: (?:invalid|authenticating) user (?P<user>\S+))?"
-    rf" {_IP} port (?P<port>\d+)"
+    r"^(?:Disconnected from|Connection closed by)"
+    r"(?: (?:invalid|authenticating) user (?P<user>.*))?"
+    rf" {_IP} port (?P<port>\d+){_TAIL}"
 )
 
 _SUDO_CMD = re.compile(
