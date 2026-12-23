@@ -121,3 +121,43 @@ def test_alert_websocket(fresh_engine, admin):
             r.publish(get_settings().alerts_channel, json.dumps({"id": "a1", "title": "t"}))
             assert ws.receive_json() == {"id": "a1", "title": "t"}
             r.close()
+
+
+def test_train_from_stored_traffic(fresh_engine, tmp_path):
+    import asyncio
+    from datetime import UTC, datetime, timedelta
+
+    from sentinel.parsers import parse_line
+    from sentinel.services.storage import store_events
+    from sentinel.simulator import Simulator
+
+    start = datetime.now(UTC) - timedelta(hours=2)
+    events = [
+        parse_line(s.line, s.source_type, host=s.host, now=s.ts + timedelta(seconds=1))
+        for s in Simulator(9).normal(start, timedelta(hours=2))
+    ]
+
+    async def store() -> None:
+        async with get_sessionmaker().begin() as session:
+            await store_events(session, events)
+        await get_engine().dispose()
+
+    asyncio.run(store())
+    get_sessionmaker.cache_clear()
+    get_engine.cache_clear()
+    out = tmp_path / "m.joblib"
+    main(
+        [
+            "train",
+            "--from-db",
+            "--hours",
+            "3",
+            "--eval-hours",
+            "1",
+            "--attacks",
+            "5",
+            "--output",
+            str(out),
+        ]
+    )
+    assert out.exists() and out.with_name("m.joblib.sha256").exists()

@@ -121,10 +121,30 @@ def _simulated_windows(hours: float, seed: int, attacks: int) -> tuple[list, lis
     return windows, [w.src_ip.startswith(ATTACKER_NETS) for w in windows]
 
 
+def _db_windows(hours: float) -> list:  # type: ignore[type-arg]
+    """Feature windows from the last `hours` of stored events (your own traffic)."""
+    from sentinel.db import get_sessionmaker
+    from sentinel.ml.features import featurize
+    from sentinel.services.storage import recent_events
+
+    async def run() -> list:  # type: ignore[type-arg]
+        since = datetime.now(UTC) - timedelta(hours=hours)
+        async with get_sessionmaker()() as session:
+            events = await recent_events(session, since, limit=5_000_000)
+        return featurize(events, get_settings().anomaly_interval_seconds)
+
+    return _run_db(run())
+
+
 def _cmd_train(args: argparse.Namespace) -> None:
     from sentinel.ml.model import AnomalyModel
 
-    train, _ = _simulated_windows(args.hours, seed=args.seed, attacks=0)
+    if args.from_db:
+        # Real traffic has no labels: train on it (assumed mostly benign), but measure on
+        # simulated attacks so the report still says something about recall.
+        train = _db_windows(args.hours)
+    else:
+        train, _ = _simulated_windows(args.hours, seed=args.seed, attacks=0)
     model = AnomalyModel(contamination=args.contamination).fit(train)
     test, labels = _simulated_windows(args.eval_hours, seed=args.seed + 1, attacks=args.attacks)
     metrics = model.evaluate(test, labels)
@@ -298,6 +318,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("train", help="train and evaluate the anomaly model on simulated traffic")
     p.add_argument("--hours", type=float, default=12)
+    p.add_argument(
+        "--from-db", action="store_true", help="train on the last --hours of stored events"
+    )
     p.add_argument("--eval-hours", type=float, default=6)
     p.add_argument("--attacks", type=int, default=60)
     p.add_argument("--contamination", type=float, default=0.001)
