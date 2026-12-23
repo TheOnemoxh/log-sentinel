@@ -39,8 +39,8 @@ services:
       - sh
       - -c
       - >-
-        sentinel seed --admin-password "$${ADMIN_PASSWORD}" --analyst-password "$${ANALYST_PASSWORD}"
-        --viewer-password "$${VIEWER_PASSWORD}" --key-file /shared/agent.key
+        sentinel seed --admin-password-env ADMIN_PASSWORD --analyst-password-env ANALYST_PASSWORD
+        --viewer-password-env VIEWER_PASSWORD --key-file /shared/agent.key
     environment:
       VIEWER_PASSWORD: ${VIEWER_PASSWORD:?set VIEWER_PASSWORD}
   dashboard:

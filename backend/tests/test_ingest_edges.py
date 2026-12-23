@@ -142,7 +142,21 @@ def test_webhook_payload_formats():
     assert format_payload("https://example.com/hook", alert) == {
         "type": "alert.created",
         "alert": alert,
+        "url": None,
     }
+
+
+def test_webhook_text_from_logs_cannot_inject_markup():
+    alert = {
+        "id": "1",
+        "title": "SSH brute force",
+        "severity": "high",
+        "entity": "user=<!channel> [click](https://evil.example) @everyone",
+    }
+    slack = format_payload("https://hooks.slack.com/services/x", alert)["text"]
+    assert "<!channel>" not in slack and "&lt;!channel&gt;" in slack
+    discord = format_payload("https://discord.com/api/webhooks/1/x", alert)["content"]
+    assert "[click](https" not in discord and "\\@everyone" in discord
 
 
 @respx.mock
@@ -180,3 +194,82 @@ def test_agent_does_not_skip_unsent_lines_after_restart(tmp_path):
         client=httpx.Client(transport=_transport(sent)),
     )
     assert up.poll_once() == 2
+
+
+def _agent(tmp_path, log_file, handler, name="s.json"):
+    return Agent(
+        "https://siem",
+        "k",
+        [Tail(log_file, "auth")],
+        tmp_path / name,
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+
+
+def test_agent_reads_the_rest_of_a_rotated_file(tmp_path):
+    log_file = tmp_path / "auth.log"
+    log_file.write_text("one\n")
+    sent: list = []
+    agent = _agent(
+        tmp_path, log_file, lambda r: sent.append(json.loads(r.content)) or httpx.Response(202)
+    )
+    assert agent.poll_once() == 1
+    with log_file.open("a") as fh:
+        fh.write("two, written just before rotation\n")
+    log_file.rename(tmp_path / "auth.log.1")
+    log_file.write_text("three\n")
+    agent.poll_once()
+    lines = [e["line"] for body in sent for e in body["events"]]
+    assert lines == ["one", "two, written just before rotation", "three"]
+
+
+def test_agent_splits_too_large_batches_and_sets_refused_lines_aside(tmp_path):
+    log_file = tmp_path / "auth.log"
+    log_file.write_text("".join(f"line {i}\n" for i in range(8)) + "x" * 20_000 + "\nbad\n")
+    sizes: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        events = json.loads(request.content)["events"]
+        if len(events) > 4:
+            return httpx.Response(413)
+        if any(e["line"] == "bad" for e in events):
+            return httpx.Response(422)
+        assert all(len(e["line"].encode()) <= 8192 for e in events)  # long line was cut
+        sizes.append(len(events))
+        return httpx.Response(202)
+
+    agent = _agent(tmp_path, log_file, handler)
+    agent.poll_once()
+    assert agent.tails[0].pending == []
+    assert sum(sizes) == 9  # everything but the refused line went through
+    assert (tmp_path / "s.rejected.log").read_text().splitlines()[0].endswith("\tbad")
+
+
+def test_agent_resends_a_batch_with_the_same_id(tmp_path):
+    log_file = tmp_path / "auth.log"
+    log_file.write_text("a\n")
+    ids: list[str] = []
+    codes = iter([503, 202])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        ids.append(json.loads(request.content)["batch_id"])
+        return httpx.Response(next(codes))
+
+    agent = _agent(tmp_path, log_file, handler)
+    agent.poll_once()
+    agent.poll_once()
+    assert len(ids) == 2 and ids[0] == ids[1]
+
+
+def test_agent_survives_a_corrupt_state_file(tmp_path):
+    log_file = tmp_path / "auth.log"
+    log_file.write_text("a\n")
+    (tmp_path / "s.json").write_text('{"truncat')
+    agent = _agent(tmp_path, log_file, lambda r: httpx.Response(202))
+    assert agent.poll_once() == 1
+    assert (tmp_path / "s.bak").exists()
+
+
+def test_agent_requires_https_unless_insecure(tmp_path):
+    with pytest.raises(SystemExit):
+        agent_main(["--url", "http://siem", "--key", "k", "--file", f"{tmp_path}/a.log:auth"])

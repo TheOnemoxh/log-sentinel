@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from sentinel.events import Event
 from sentinel.ml.features import FEATURES, featurize
-from sentinel.ml.job import ML_RULE_ID, score_recent
+from sentinel.ml.job import ML_RULE_ID, last_closed_bucket, score_recent
 from sentinel.ml.model import AnomalyModel
 from sentinel.models import Alert
 from sentinel.parsers import parse_line
@@ -98,18 +98,24 @@ def test_save_and_load(model, tmp_path):
     assert AnomalyModel.load(tmp_path / "missing.joblib") is None
 
 
+def _closed_bucket() -> datetime:
+    """Start of the last whole 5-minute bucket, so a scan placed in it is scored complete."""
+    return last_closed_bucket(datetime.now(UTC), 300)
+
+
 async def test_scoring_job_creates_explained_alerts(model, sessionmaker):
-    now = datetime.now(UTC).replace(microsecond=0)
-    lines = Simulator(4).web_scan(now - timedelta(seconds=60))
+    start = _closed_bucket()
+    lines = Simulator(4).web_scan(start + timedelta(seconds=10))
     async with sessionmaker.begin() as session:
         await store_events(session, _events(lines))
     async with sessionmaker.begin() as session:
-        candidates = await score_recent(session, model, 300, now=now)
+        candidates = await score_recent(session, model, 300, now=start + timedelta(seconds=300))
         assert len(candidates) == 1
         cand = candidates[0]
         assert cand.rule_id == ML_RULE_ID and cand.detector == "ml"
         assert cand.entity == f"src_ip={lines[0].src_ip}"
         assert cand.explanation["top_features"]
+        assert 0 < len(cand.event_ids) <= 20  # evidence for the analyst
         await upsert_alert(session, cand, timedelta(minutes=30))
     async with sessionmaker() as session:
         alert = await session.scalar(select(Alert))
@@ -126,7 +132,9 @@ async def test_worker_runs_anomaly_detection(model, redis, sessionmaker, monkeyp
     worker = Worker(redis, sessionmaker, consumer="ml")
     assert await worker.run_anomaly_detection() == 0  # no model loaded yet
     await worker.setup()
-    now = datetime.now(UTC)
+    start = _closed_bucket()
     async with sessionmaker.begin() as session:
-        await store_events(session, _events(Simulator(5).web_scan(now - timedelta(seconds=30))))
+        await store_events(session, _events(Simulator(5).web_scan(start + timedelta(seconds=10))))
+    now = start + timedelta(seconds=360)  # bucket end plus the 60 s grace
     assert await worker.run_anomaly_detection(now=now) == 1
+    assert await worker.run_anomaly_detection(now=now) == 0  # each bucket is scored once

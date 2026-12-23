@@ -139,11 +139,25 @@ def _parse_correlation(body: Any) -> Correlation:
     )
 
 
-def parse_rule(text: str, path: Path | None = None) -> Rule:
+MAX_RULE_BYTES = 64 * 1024
+
+
+def _load_yaml(text: str) -> Any:
+    """safe_load, minus aliases: `*ref` lets a few hundred bytes expand into gigabytes."""
+    if len(text.encode()) > MAX_RULE_BYTES:
+        raise RuleError(f"a rule file may not exceed {MAX_RULE_BYTES} bytes")
     try:
-        doc = yaml.safe_load(text)
+        if any(isinstance(ev, yaml.AliasEvent) for ev in yaml.parse(text, Loader=yaml.SafeLoader)):
+            raise RuleError("YAML aliases (*name) are not allowed in rules")
+        return yaml.safe_load(text)
     except yaml.YAMLError as exc:
         raise RuleError(f"invalid YAML: {exc}") from exc
+    except RecursionError as exc:
+        raise RuleError("rule is nested too deeply") from exc
+
+
+def parse_rule(text: str, path: Path | None = None) -> Rule:
+    doc = _load_yaml(text)
     if not isinstance(doc, dict):
         raise RuleError("a rule file must be a YAML map")
     rid = str(doc.get("id", ""))
@@ -237,3 +251,8 @@ def validate_references(rules: list[Rule]) -> None:
                 raise RuleError(f"{rule.id}: correlation references unknown rule {step.rule_id!r}")
             if ref.correlation is not None:
                 raise RuleError(f"{rule.id}: correlations cannot reference correlations")
+
+
+def rules_mtime(directory: Path) -> float:
+    """Newest modification time of the rule files, to notice edits without a restart."""
+    return max((p.stat().st_mtime for p in directory.rglob("*.y*ml")), default=0.0)

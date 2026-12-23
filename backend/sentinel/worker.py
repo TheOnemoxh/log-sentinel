@@ -4,9 +4,12 @@ import asyncio
 import contextlib
 import json
 import os
+import signal
 import socket
+import tempfile
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -16,17 +19,19 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from sentinel.config import Settings, get_settings
 from sentinel.detection.engine import Detection, Engine
-from sentinel.detection.rules import load_rules
+from sentinel.detection.rules import load_rules, rules_mtime
 from sentinel.detection.store import RedisWindowStore
 from sentinel.events import Event
 from sentinel.metrics import (
     ALERTS_CREATED,
+    BATCH_FAILURES,
+    DEAD_LETTERED,
     DETECTION_LATENCY,
     DETECTIONS,
     EVENTS_PROCESSED,
     QUEUE_LAG,
 )
-from sentinel.ml.job import score_recent
+from sentinel.ml.job import last_closed_bucket, score_bucket
 from sentinel.ml.model import AnomalyModel
 from sentinel.parsers import parse_line
 from sentinel.services.alerts import (
@@ -42,13 +47,40 @@ from sentinel.services.storage import drop_old_partitions, ensure_partitions, st
 
 log = structlog.get_logger()
 
+# Event ids are derived from stream message ids: reprocessing a message (after a crash or
+# a lost ACK) yields the same id, so storage and sliding windows stay idempotent.
+_EVENT_NS = uuid.UUID("6f0c3a8e-5b7d-4c1e-9a2f-3d4e5f607182")
 
-def to_event(rec: RawRecord) -> Event:
-    event = parse_line(rec.line, rec.source_type, host=rec.host)
+
+def to_event(
+    rec: RawRecord, message_id: str | None = None, settings: Settings | None = None
+) -> Event:
+    settings = settings or get_settings()
+    received = _received(rec)
+    event = parse_line(rec.line, rec.source_type, host=rec.host, now=received)
+    # The timestamp comes from the log line, which the sender controls. One far in the future
+    # would land outside every partition and wipe sliding windows; one far in the past would
+    # be dropped by retention at once. Use the receive time and keep the original.
+    skew = timedelta(minutes=settings.max_clock_skew_minutes)
+    if not received - timedelta(days=settings.max_event_age_days) <= event.ts <= received + skew:
+        event.fields["event.original_ts"] = event.ts.isoformat()
+        event.ts = received
+    if message_id:
+        event.id = uuid.uuid5(_EVENT_NS, message_id)
     if rec.agent_id:
         with contextlib.suppress(ValueError):
             event.agent_id = uuid.UUID(rec.agent_id)
     return event
+
+
+def _received(rec: RawRecord) -> datetime:
+    if not rec.received_at:
+        return datetime.now(UTC)
+    try:
+        ts = datetime.fromisoformat(rec.received_at)
+    except ValueError:
+        return datetime.now(UTC)
+    return ts if ts.tzinfo else ts.replace(tzinfo=UTC)
 
 
 class Worker:
@@ -71,10 +103,10 @@ class Worker:
         self.model: AnomalyModel | None = None
         self._rules_mtime = self._dir_mtime()
         self._stop = asyncio.Event()
+        self._notifications: set[asyncio.Task[dict[str, bool]]] = set()
 
     def _dir_mtime(self) -> float:
-        paths = list(self.settings.rules_dir.rglob("*.y*ml"))
-        return max((p.stat().st_mtime for p in paths), default=0.0)
+        return rules_mtime(self.settings.rules_dir)
 
     async def setup(self) -> None:
         await self.queue.ensure_group()
@@ -114,8 +146,8 @@ class Worker:
             return []
         received = {}
         events: list[Event] = []
-        for _, rec in messages:
-            event = to_event(rec)
+        for mid, rec in messages:
+            event = to_event(rec, mid, self.settings)
             events.append(event)
             if rec.received_at:
                 received[event.id] = datetime.fromisoformat(rec.received_at)
@@ -128,19 +160,26 @@ class Worker:
         async with self.sessionmaker.begin() as session:
             await store_events(session, events)
             hits: dict[str, tuple[int, datetime]] = {}
+            # One upsert per (rule, entity) per batch: a burst of 500 failed logins from one
+            # address is one row lock and one round trip, not 500.
+            grouped: dict[tuple[str, str], list[Detection]] = {}
             for d in detections:
-                result = await upsert_alert(
-                    session,
-                    AlertCandidate.from_detection(d),
-                    timedelta(minutes=self.settings.dedup_window_minutes),
-                )
+                grouped.setdefault((d.rule.id, d.entity), []).append(d)
                 n, last = hits.get(d.rule.id, (0, d.ts))
                 hits[d.rule.id] = (n + 1, max(last, d.ts))
                 DETECTIONS.labels(d.rule.id).inc()
+            for group in grouped.values():
+                cand = AlertCandidate.from_detection(group[-1])
+                cand.count = len(group)
+                cand.event_ids = [str(d.event.id) for d in group]
+                result = await upsert_alert(
+                    session, cand, timedelta(minutes=self.settings.dedup_window_minutes)
+                )
                 await session.flush()
                 payload = alert_to_dict(result.alert) | {"created": result.created}
                 changed.append(payload)
                 if result.created:
+                    result.alert.first_seen = min(d.ts for d in group)
                     created.append(payload)
                     ALERTS_CREATED.labels(result.alert.severity).inc()
             await record_rule_hits(session, hits)
@@ -154,21 +193,83 @@ class Worker:
         await self.publish(changed, created)
         return changed
 
+    async def process(self, batch: list[tuple[str, RawRecord]]) -> None:
+        """Handle a batch; if it fails, isolate the bad message instead of retrying forever.
+
+        The batch is halved until the failing message is alone. A lone message that fails is
+        left pending: `recover` retries it and, after `max_deliveries`, dead-letters it.
+        """
+        try:
+            await self.handle(batch)
+        except Exception as exc:
+            if len(batch) == 1:
+                log.warning("worker.message_failed", id=batch[0][0], error=str(exc)[:200])
+                return
+            BATCH_FAILURES.inc()
+            log.warning("worker.batch_failed", size=len(batch), error=str(exc)[:200])
+            mid = len(batch) // 2
+            await self.process(batch[:mid])
+            await self.process(batch[mid:])
+
+    async def recover(self) -> None:
+        """Retry messages left pending (by a crash or a failure); dead-letter repeat offenders."""
+        pending = await self.queue.reclaim(self.consumer)
+        if not pending:
+            return
+        counts = await self.queue.deliveries([mid for mid, _ in pending])
+        retry = []
+        for mid, rec in pending:
+            if counts.get(mid, 0) > self.settings.max_deliveries:
+                await self.queue.dead_letter(mid, rec, "failed too many times")
+                DEAD_LETTERED.inc()
+                log.error("worker.dead_lettered", id=mid, deliveries=counts.get(mid))
+            else:
+                retry.append((mid, rec))
+        if retry:
+            log.info("worker.reclaimed", messages=len(retry))
+            await self.process(retry)
+
     async def publish(self, changed: list[dict[str, Any]], created: list[dict[str, Any]]) -> None:
         # Only the latest state of each alert goes to the dashboard.
         latest = {a["id"]: a for a in changed}
         for alert in latest.values():
             await self.redis.publish(self.settings.alerts_channel, json.dumps(alert))
         if self.settings.webhook_urls:
+            # In the background: a slow webhook must not hold up detection.
             for alert in created:
-                await send_webhooks(self.settings.webhook_urls, alert, self.http)
+                task = asyncio.create_task(
+                    send_webhooks(
+                        self.settings.webhook_urls, alert, self.http, self.settings.public_url
+                    )
+                )
+                self._notifications.add(task)
+                task.add_done_callback(self._notifications.discard)
 
     async def run_anomaly_detection(self, now: datetime | None = None) -> int:
-        if self.model is None:
+        """Score every closed bucket not scored yet (at most the last three)."""
+        model = self.model
+        if model is None:
             return 0
+        size = self.settings.anomaly_interval_seconds
+        latest = last_closed_bucket(
+            now or datetime.now(UTC), size, self.settings.anomaly_grace_seconds
+        )
+        raw = await self.redis.get(ML_WATERMARK)
+        done = datetime.fromtimestamp(float(raw), UTC) if raw else None
+        starts = [latest - timedelta(seconds=size * k) for k in (2, 1, 0)]
+        starts = [s for s in starts if done is None or s > done]
+        if done is None:
+            starts = starts[-1:]
+        total = 0
+        for start in starts:
+            total += await self._score(model, start)
+            await self.redis.set(ML_WATERMARK, start.timestamp())
+        return total
+
+    async def _score(self, model: AnomalyModel, start: datetime) -> int:
         async with self.sessionmaker.begin() as session:
-            candidates = await score_recent(
-                session, self.model, self.settings.anomaly_interval_seconds, now
+            candidates = await score_bucket(
+                session, model, self.settings.anomaly_interval_seconds, start
             )
             changed, created = [], []
             for cand in candidates:
@@ -209,36 +310,52 @@ class Worker:
                 self._every(self.settings.anomaly_interval_seconds, self.run_anomaly_detection)
             ),
             asyncio.create_task(self._every(3600, self.maintenance)),
+            asyncio.create_task(self._every(30, self.recover)),
         ]
         try:
-            pending = await self.queue.reclaim(self.consumer)
-            if pending:
-                log.info("worker.reclaimed", messages=len(pending))
-                await self.handle(pending)
+            await self.recover()
             while not self._stop.is_set():
+                self.heartbeat()
                 batch = await self.queue.read(self.consumer, count=500, block_ms=1000)
                 if batch:
-                    try:
-                        await self.handle(batch)
-                    except Exception:
-                        # Leave the batch unacknowledged; it is reclaimed after the idle timeout.
-                        log.exception("worker.batch_failed", size=len(batch))
-                        await asyncio.sleep(1)
+                    await self.process(batch)
+            log.info("worker.stopped")
         finally:
             for task in background:
                 task.cancel()
+            if self._notifications:  # let in-flight notifications finish
+                await asyncio.wait(self._notifications, timeout=20)
             await self.http.aclose()
 
     def stop(self) -> None:
         self._stop.set()
 
+    def heartbeat(self) -> None:
+        """Touch a file the container health check reads: a stuck loop stops touching it."""
+        with contextlib.suppress(OSError):
+            HEARTBEAT_FILE.touch()
+
+
+ML_WATERMARK = "sentinel:ml:scored_until"  # start of the last bucket the model scored
+HEARTBEAT_FILE = Path(tempfile.gettempdir()) / "worker-heartbeat"
+
 
 async def main() -> None:
+    from prometheus_client import start_http_server
+
     from sentinel.db import get_sessionmaker
     from sentinel.logging import configure_logging
 
     configure_logging()
     settings = get_settings()
+    start_http_server(settings.metrics_port)
     redis = Redis.from_url(settings.redis_url)
     worker = Worker(redis, get_sessionmaker(), settings)
-    await worker.run()
+    # `docker stop` sends SIGTERM: finish the current batch, then exit cleanly.
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, worker.stop)
+    try:
+        await worker.run()
+    finally:
+        await redis.aclose()

@@ -19,15 +19,25 @@ env:
   DEMO_HOST: "157.137.213.33"
   DEMO_USER: ubuntu
   DEMO_DIR: /opt/log-sentinel
+  DEMO_URL: https://sentinel.157-137-213-33.sslip.io
 
 jobs:
   deploy:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    # Only code that is on this repository's main branch: a fork's PR from a branch also
+    # called "main" passes CI too, and must never reach the deploy key ("pwn request").
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ||
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
       - name: Check configuration
         id: config
         env:
@@ -43,16 +53,33 @@ jobs:
         if: steps.config.outputs.ready == 'true'
         env:
           KEY: ${{ secrets.DEMO_SSH_KEY }}
+          # Pinned host key (`ssh-keyscan -t ed25519 <host>`). When the secret is missing the
+          # key is learned on first use and printed, so it can be stored as DEMO_KNOWN_HOSTS.
+          KNOWN_HOSTS: ${{ secrets.DEMO_KNOWN_HOSTS }}
         run: |
           install -m 700 -d ~/.ssh
           printf '%s\n' "$KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
-          ssh-keyscan -H "$DEMO_HOST" >> ~/.ssh/known_hosts
+          if [[ -n "$KNOWN_HOSTS" ]]; then
+            printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            echo "::warning::DEMO_KNOWN_HOSTS is not set; trusting the host key on first use."
+            ssh-keyscan -t ed25519 "$DEMO_HOST" | tee ~/.ssh/known_hosts
+          fi
       - name: Copy the code
         if: steps.config.outputs.ready == 'true'
         run: |
           ssh "$DEMO_USER@$DEMO_HOST" "sudo mkdir -p $DEMO_DIR && sudo chown $DEMO_USER: $DEMO_DIR"
           rsync -az --delete --exclude .git --exclude node_modules --exclude .env ./ "$DEMO_USER@$DEMO_HOST:$DEMO_DIR/"
-      - name: Build and start
+      - name: Build and start (rolls back if the new version is not ready)
         if: steps.config.outputs.ready == 'true'
         run: ssh "$DEMO_USER@$DEMO_HOST" "$DEMO_DIR/deploy/deploy.sh"
+      - name: Check the public site
+        if: steps.config.outputs.ready == 'true'
+        run: |
+          for i in $(seq 1 12); do
+            if curl -fsS "$DEMO_URL/api/v1/readyz" > /dev/null; then echo "ready"; exit 0; fi
+            sleep 5
+          done
+          echo "::error::$DEMO_URL did not become ready"
+          exit 1

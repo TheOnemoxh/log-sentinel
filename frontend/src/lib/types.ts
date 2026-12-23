@@ -118,7 +118,7 @@ export interface RuleTestResult {
 export interface AgentInfo {
   id: string
   name: string
-  key_prefix: string
+  key_prefix: string | null // admins only
   is_active: boolean
   events_received: number
   last_seen: string | null

@@ -29,6 +29,14 @@ class RuleError(ValueError):
     """A rule file is malformed or uses an unsupported feature."""
 
 
+MAX_PATTERN_LENGTH = 512
+MAX_MATCH_TEXT = 8192  # `re` only looks at the first 8 KB of a value (a log line's maximum)
+# A quantified group that itself contains a quantifier, e.g. (a+)+ or (\w*)*: the classic
+# shape of catastrophic backtracking. Python's re has no timeout, so such patterns are
+# refused. Bounded repeats such as {0,8} are allowed.
+_NESTED_QUANTIFIER = re.compile(r"\((?:[^()\\]|\\.)*[+*}](?:[^()\\]|\\.)*\)\s*(?:[+*]|\{\d*,\})")
+
+
 @lru_cache(maxsize=4096)
 def _wildcard(pattern: str) -> re.Pattern[str]:
     out = []
@@ -92,11 +100,16 @@ def _value_matcher(modifiers: tuple[str, ...], expected: Any) -> Callable[[Any],
 
         return in_cidr
     if mod == "re":
+        source = str(expected)
+        if len(source) > MAX_PATTERN_LENGTH:
+            raise RuleError(f"regular expression longer than {MAX_PATTERN_LENGTH} characters")
+        if _NESTED_QUANTIFIER.search(source):
+            raise RuleError(f"nested quantifiers in {source!r} can backtrack catastrophically")
         try:
-            pattern = re.compile(str(expected))
+            pattern = re.compile(source)
         except re.error as exc:
             raise RuleError(f"invalid regular expression {expected!r}: {exc}") from exc
-        return lambda actual: pattern.search(_as_text(actual)) is not None
+        return lambda actual: pattern.search(_as_text(actual)[:MAX_MATCH_TEXT]) is not None
 
     if expected is None:
         return lambda actual: actual is None

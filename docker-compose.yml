@@ -1,15 +1,22 @@
 name: log-sentinel
 
+# Every backend service runs the same image; only `migrate` builds it, so Compose builds and
+# trains the model once instead of once per service.
 x-backend: &backend
-  build: ./backend
+  image: log-sentinel-backend:latest
+  pull_policy: never  # built locally by `migrate`, never pulled
   restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
   environment: &env
     SENTINEL_ENVIRONMENT: ${SENTINEL_ENVIRONMENT:-development}
     SENTINEL_DATABASE_URL: postgresql+asyncpg://sentinel:${POSTGRES_PASSWORD:-sentinel}@postgres:5432/sentinel
-    SENTINEL_REDIS_URL: redis://redis:6379/0
+    SENTINEL_REDIS_URL: redis://:${REDIS_PASSWORD:-sentinel-dev}@redis:6379/0
     SENTINEL_JWT_SECRET: ${SENTINEL_JWT_SECRET:-change-me-in-production-please-32b}
     SENTINEL_CORS_ORIGINS: '["http://localhost:8080"]'
     SENTINEL_WEBHOOK_URLS: ${SENTINEL_WEBHOOK_URLS:-[]}
+    SENTINEL_PUBLIC_URL: ${SENTINEL_PUBLIC_URL:-http://localhost:8080}
+    SENTINEL_SYSLOG_TZ: ${SENTINEL_SYSLOG_TZ:-UTC}
   depends_on:
     migrate: { condition: service_completed_successfully }
     redis: { condition: service_healthy }
@@ -31,16 +38,22 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    # Password-protected: nothing on the Docker network can write to the ingest stream
+    # without going through the API and its agent keys.
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-sentinel-dev}
     volumes: [redisdata:/data]
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 5s
 
   migrate:
+    <<: *backend
     build: ./backend
+    pull_policy: build
+    restart: "no"
     command: ["alembic", "upgrade", "head"]
-    environment: *env
     depends_on:
       postgres: { condition: service_healthy }
 
@@ -48,20 +61,48 @@ services:
     <<: *backend
     command: ["sentinel", "api"]
     ports: ["127.0.0.1:8000:8000"]
+    environment:
+      <<: *env
+      # The dashboard's nginx is the only proxy allowed to set X-Forwarded-For.
+      SENTINEL_FORWARDED_ALLOW_IPS: 172.16.0.0/12,10.0.0.0/8
+    volumes: ["./backend/rules:/app/rules:ro"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/readyz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
 
   worker:
     <<: *backend
     command: ["sentinel", "worker"]
+    stop_grace_period: 30s
+    volumes: ["./backend/rules:/app/rules:ro"]
+    # The worker touches a heartbeat file on every loop; a stuck worker goes unhealthy.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, sys, time; sys.exit(time.time() - os.path.getmtime('/tmp/worker-heartbeat') > 60)"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
 
   syslog:
     <<: *backend
     command: ["sentinel", "syslog"]
+    stop_grace_period: 10s
     # Bound to localhost: ship remote logs through the agent over HTTPS instead.
     ports: ["127.0.0.1:5514:5514/udp", "127.0.0.1:5514:5514/tcp"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 5514), 3).close()"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
 
   dashboard:
+    image: log-sentinel-dashboard:latest
     build: ./frontend
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
     ports: ["127.0.0.1:8080:8080"]
     depends_on: [api]
 
@@ -74,21 +115,19 @@ services:
       - sh
       - -c
       - >-
-        sentinel seed --admin-password "$${ADMIN_PASSWORD}" --analyst-password "$${ANALYST_PASSWORD}"
+        sentinel seed --admin-password-env ADMIN_PASSWORD --analyst-password-env ANALYST_PASSWORD
         --key-file /shared/agent.key
     environment:
       <<: *env
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin-change-me}
       ANALYST_PASSWORD: ${ANALYST_PASSWORD:-sentinel-demo-2026}
     volumes: [shared:/shared]
-    user: root
 
   simulator:
     <<: *backend
     profiles: [demo]
-    command: ["sh", "-c", "sentinel simulate --url http://api:8000 --key \"$$(cat /shared/agent.key)\""]
+    command: ["sentinel", "simulate", "--url", "http://api:8000", "--key-file", "/shared/agent.key"]
     volumes: [shared:/shared:ro]
-    user: root
     depends_on:
       seed: { condition: service_completed_successfully }
       api: { condition: service_healthy }

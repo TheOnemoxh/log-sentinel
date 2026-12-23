@@ -1,3 +1,4 @@
+import asyncio
 import time
 import uuid
 from collections.abc import Callable, Coroutine
@@ -82,8 +83,14 @@ async def current_agent(
         if agent is not None and agent.is_active:
             return agent
     agent = await session.scalar(select(Agent).where(Agent.key_prefix == prefix))
-    if agent is None or not agent.is_active or not verify_secret(agent.key_hash, x_api_key):
+    if (
+        agent is None
+        or not agent.is_active
+        or not await asyncio.to_thread(verify_secret, agent.key_hash, x_api_key)
+    ):
         raise unauthorized
+    if len(_KEY_CACHE) > 1000:
+        _KEY_CACHE.clear()
     _KEY_CACHE[fp] = (agent.id, time.monotonic() + _KEY_CACHE_TTL)
     return agent
 

@@ -2,7 +2,9 @@
 
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
+from functools import lru_cache
+from zoneinfo import ZoneInfo
 
 _PRI = r"(?:<(?P<pri>\d{1,3})>)?"
 _RFC3164 = re.compile(
@@ -32,14 +34,29 @@ class SyslogRecord:
     severity: int | None = None
 
 
-def _bsd_timestamp(text: str, now: datetime) -> datetime:
-    # BSD syslog has no year or zone: assume UTC and the current year, rolling back
-    # one year when that would put the event in the future (late-December logs read in January).
-    parsed = datetime.strptime(f"{now.year} {' '.join(text.split())}", "%Y %b %d %H:%M:%S")
-    ts = parsed.replace(tzinfo=UTC)
-    if (ts - now).days > 1:
-        ts = ts.replace(year=now.year - 1)
-    return ts
+@lru_cache(maxsize=1)
+def _local_zone() -> tzinfo:
+    from sentinel.config import get_settings
+
+    return ZoneInfo(get_settings().syslog_tz)
+
+
+def _bsd_timestamp(text: str, now: datetime, zone: tzinfo | None = None) -> datetime:
+    """BSD syslog has no year or zone: read it in SENTINEL_SYSLOG_TZ (rsyslog writes local
+    time) and the current year, rolling back a year when that would put the event in the
+    future (late-December logs read in January). Feb 29 falls back to the last leap year."""
+    zone = zone or _local_zone()
+    stamp = " ".join(text.split())
+    local_now = now.astimezone(zone)
+    for year in (local_now.year, local_now.year - 1, local_now.year - 2, local_now.year - 3):
+        try:
+            parsed = datetime.strptime(f"{year} {stamp}", "%Y %b %d %H:%M:%S")
+        except ValueError:
+            continue  # Feb 29 in a non-leap year
+        ts = parsed.replace(tzinfo=zone).astimezone(UTC)
+        if (ts - now).total_seconds() <= 86_400:
+            return ts
+    raise ValueError(f"invalid BSD timestamp {text!r}")
 
 
 def _iso(text: str) -> datetime:

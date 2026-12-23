@@ -37,16 +37,31 @@ async def test_login_and_me(app_client, admin):
     assert me.json()["role"] == "admin"
 
 
-async def test_login_is_rate_limited(app_client, admin):
+async def test_login_is_rate_limited_per_ip(app_client, admin):
     codes = [
         (
             await app_client.post(
-                "/api/v1/auth/login", json={"email": "admin@example.com", "password": "x"}
+                "/api/v1/auth/login", json={"email": f"user{i}@example.com", "password": "x"}
             )
         ).status_code
-        for _ in range(11)
+        for i in range(11)
     ]
     assert codes[-1] == 429 and set(codes[:10]) == {401}
+
+
+async def test_account_locks_after_repeated_failures(app_client, admin, redis):
+    login = {"email": "admin@example.com", "password": "x"}
+    codes = [
+        (await app_client.post("/api/v1/auth/login", json=login)).status_code for _ in range(6)
+    ]
+    assert codes[:5] == [401] * 5 and codes[5] == 429
+    # Locked even with the right password, and from a different client address.
+    await redis.delete(*[k async for k in redis.scan_iter("sentinel:rl:*")])
+    good = {"email": "admin@example.com", "password": "correct horse battery"}
+    locked = await app_client.post("/api/v1/auth/login", json=good)
+    assert locked.status_code == 429 and "Retry-After" in locked.headers
+    await redis.delete("sentinel:loginfail:admin@example.com")
+    assert (await app_client.post("/api/v1/auth/login", json=good)).status_code == 200
 
 
 async def test_auth_required_and_bad_tokens(app_client, analyst):
@@ -109,7 +124,7 @@ async def test_agent_lifecycle_and_ingest(app_client, admin, analyst, redis, ses
     }
     resp = await app_client.post("/api/v1/ingest", json=body, headers={"X-API-Key": key})
     assert resp.status_code == 202
-    assert resp.json() == {"accepted": 1, "rejected": 2}
+    assert resp.json() == {"accepted": 1, "rejected": 2, "duplicate": False}
     queue = RawQueue(redis)
     await queue.ensure_group()
     msgs = await queue.read("t", block_ms=10)
@@ -418,3 +433,31 @@ async def test_viewer_is_read_only(app_client, viewer, session):
     )
     assert note.status_code == 403
     assert (await app_client.get("/api/v1/events", headers=headers)).status_code == 200
+
+
+async def test_admin_manages_users_and_actions_are_audited(app_client, admin, analyst, viewer):
+    patch = await app_client.patch(
+        f"/api/v1/users/{analyst.id}", json={"role": "viewer"}, headers=auth(admin)
+    )
+    assert patch.status_code == 200 and patch.json()["role"] == "viewer"
+    self_demote = await app_client.patch(
+        f"/api/v1/users/{admin.id}", json={"role": "analyst"}, headers=auth(admin)
+    )
+    assert self_demote.status_code == 409
+    denied = await app_client.patch(
+        f"/api/v1/users/{admin.id}", json={"is_active": False}, headers=auth(viewer)
+    )
+    assert denied.status_code == 403
+    await app_client.post(
+        "/api/v1/auth/login", json={"email": "admin@example.com", "password": "wrong"}
+    )
+    log = (await app_client.get("/api/v1/audit", headers=auth(admin))).json()
+    actions = [e["action"] for e in log]
+    assert "user.updated" in actions and "login.failed" in actions
+    assert (await app_client.get("/api/v1/audit", headers=auth(analyst))).status_code == 403
+
+
+async def test_agent_key_prefix_is_admin_only(app_client, admin, viewer, agent_key):
+    as_admin = (await app_client.get("/api/v1/agents", headers=auth(admin))).json()
+    as_viewer = (await app_client.get("/api/v1/agents", headers=auth(viewer))).json()
+    assert as_admin[0]["key_prefix"] and as_viewer[0]["key_prefix"] is None

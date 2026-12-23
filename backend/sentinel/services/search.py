@@ -11,7 +11,7 @@ import ipaddress
 import re
 from typing import Any
 
-from sqlalchemy import Float, String, and_, cast, not_, or_, true
+from sqlalchemy import Float, String, and_, case, cast, not_, or_, true
 from sqlalchemy.dialects.postgresql import INET
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -29,6 +29,8 @@ _COLUMNS: dict[str, Any] = {
     "message": EventRecord.message,
 }
 _CMP = re.compile(r"^(>=|<=|>|<)(-?\d+(?:\.\d+)?)$")
+_NUMBER_SQL = r"^-?\d+(\.\d+)?$"
+MAX_DEPTH = 32
 
 
 class SearchError(ValueError):
@@ -66,8 +68,13 @@ def _term(token: str) -> ColumnElement[bool]:
     if column is None:
         column = EventRecord.fields[field].astext
     if m := _CMP.match(value):
+        if field in _COLUMNS:
+            raise SearchError(
+                f"{field} is text; numeric comparisons work on fields such as http.status"
+            )
         op, number = m.groups()
-        num = cast(column, Float) if field not in _COLUMNS else column
+        # Cast only values that look numeric: one non-numeric row must not abort the query.
+        num = case((column.op("~")(_NUMBER_SQL), cast(column, Float)), else_=None)
         bound = float(number)
         return {">": num > bound, ">=": num >= bound, "<": num < bound, "<=": num <= bound}[op]
     if "*" in value:
@@ -80,6 +87,7 @@ class _Parser:
     def __init__(self, tokens: list[str]) -> None:
         self.tokens = tokens
         self.pos = 0
+        self.depth = 0
 
     def peek(self) -> str | None:
         return self.tokens[self.pos] if self.pos < len(self.tokens) else None
@@ -108,13 +116,19 @@ class _Parser:
 
     def unary(self) -> ColumnElement[bool]:
         tok = self.take()
-        if tok == "NOT":
-            return not_(self.unary())
-        if tok == "(":
-            inner = self.expr()
-            if self.take() != ")":
-                raise SearchError("missing closing parenthesis")
-            return inner
+        if tok in ("NOT", "("):
+            self.depth += 1
+            if self.depth > MAX_DEPTH:
+                raise SearchError(f"query is nested more than {MAX_DEPTH} levels deep")
+            try:
+                if tok == "NOT":
+                    return not_(self.unary())
+                inner = self.expr()
+                if self.take() != ")":
+                    raise SearchError("missing closing parenthesis")
+                return inner
+            finally:
+                self.depth -= 1
         if tok in ("AND", "OR", ")"):
             raise SearchError(f"unexpected {tok!r}")
         return _term(tok)

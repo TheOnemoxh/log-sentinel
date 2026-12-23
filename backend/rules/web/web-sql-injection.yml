@@ -10,7 +10,7 @@ falsepositives:
 logsource: {product: nginx, service: nginx}
 detection:
   selection:
-    http.url|re: "(?i)(union(\\s|\\+|/\\*.*?\\*/)+(all(\\s|\\+)+)?select|'\\s*(or|and)\\s+'?\\d+'?\\s*=\\s*'?\\d+|\\bor\\s+1\\s*=\\s*1|sleep\\(\\s*\\d+\\s*\\)|benchmark\\(|waitfor\\s+delay|information_schema|xp_cmdshell|'\\s*(--|#|/\\*))"
+    http.url|re: "(?i)(union[\\s+]*(?:/\\*[^*]{0,64}\\*/[\\s+]*){0,8}(?:all[\\s+]+)?select|'\\s*(or|and)\\s+'?\\d+'?\\s*=\\s*'?\\d+|\\bor\\s+1\\s*=\\s*1|sleep\\(\\s*\\d+\\s*\\)|benchmark\\(|waitfor\\s+delay|information_schema|xp_cmdshell|'\\s*(--|#|/\\*))"
   condition: selection
 tests:
   - name: UNION SELECT fires

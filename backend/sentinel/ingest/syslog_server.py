@@ -1,6 +1,7 @@
 """Syslog receiver (UDP and TCP, RFC 3164 / 5424, octet-counted or newline framing)."""
 
 import asyncio
+import signal
 from datetime import UTC, datetime
 
 import structlog
@@ -11,7 +12,10 @@ from sentinel.metrics import EVENTS_INGESTED
 from sentinel.services.queue import RawQueue, RawRecord
 
 log = structlog.get_logger()
-MAX_LINE = 8192
+MAX_LINE = get_settings().max_line_bytes
+MAX_CONNECTIONS = 256  # concurrent TCP senders
+IDLE_TIMEOUT = 300.0  # seconds a TCP sender may stay silent
+MAX_BUFFER = 50_000  # lines held while Redis is unreachable; beyond that, new lines are dropped
 
 
 class Batcher:
@@ -26,7 +30,7 @@ class Batcher:
 
     async def add(self, line: str) -> None:
         line = line.strip("\r\n\x00")
-        if not line or len(line) > MAX_LINE:
+        if not line or len(line.encode()) > MAX_LINE or len(self.buffer) >= MAX_BUFFER:
             return
         self.buffer.append(
             RawRecord(
@@ -41,9 +45,14 @@ class Batcher:
     async def flush(self) -> None:
         async with self.lock:
             batch, self.buffer = self.buffer, []
-        if batch:
-            await self.queue.publish(batch)
-            EVENTS_INGESTED.labels("syslog").inc(len(batch))
+            if not batch:
+                return
+            try:
+                await self.queue.publish(batch)
+            except Exception:
+                self.buffer[:0] = batch[: MAX_BUFFER - len(self.buffer)]  # retry next flush
+                raise
+        EVENTS_INGESTED.labels("syslog").inc(len(batch))
 
     async def run(self) -> None:
         while True:
@@ -83,22 +92,41 @@ async def read_frames(reader: asyncio.StreamReader) -> list[str] | None:
     return [(first + rest).decode("utf-8", errors="replace")]
 
 
+_connections = 0
+
+
 async def handle_tcp(
     batcher: Batcher, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
 ) -> None:
+    global _connections
+    if _connections >= MAX_CONNECTIONS:
+        writer.close()
+        return
+    _connections += 1
     try:
-        while (frames := await read_frames(reader)) is not None:
+        while (frames := await asyncio.wait_for(read_frames(reader), IDLE_TIMEOUT)) is not None:
             for line in frames:
                 await batcher.add(line)
-    except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, ValueError, ConnectionError):
+    except (
+        TimeoutError,
+        asyncio.IncompleteReadError,
+        asyncio.LimitOverrunError,
+        ValueError,
+        ConnectionError,
+    ):
         pass
     finally:
+        _connections -= 1
         writer.close()
 
 
 async def serve() -> None:
+    from prometheus_client import start_http_server
+
     settings = get_settings()
-    batcher = Batcher(RawQueue(Redis.from_url(settings.redis_url)))
+    start_http_server(settings.metrics_port)
+    redis = Redis.from_url(settings.redis_url)
+    batcher = Batcher(RawQueue(redis))
     loop = asyncio.get_running_loop()
     transport, _ = await loop.create_datagram_endpoint(
         lambda: UDPProtocol(batcher), local_addr=(settings.syslog_host, settings.syslog_port)
@@ -110,8 +138,21 @@ async def serve() -> None:
         limit=MAX_LINE * 2,
     )
     log.info("syslog.listening", port=settings.syslog_port)
+    stop = asyncio.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, stop.set)
+    flusher = asyncio.create_task(batcher.run())
     try:
         async with server:
-            await asyncio.gather(server.serve_forever(), batcher.run())
+            await stop.wait()
     finally:
+        # Stop accepting, then flush what is buffered so `docker stop` loses nothing.
         transport.close()
+        server.close()
+        flusher.cancel()
+        try:
+            await batcher.flush()
+        except Exception:
+            log.exception("syslog.final_flush_failed")
+        await redis.aclose()
+        log.info("syslog.stopped")

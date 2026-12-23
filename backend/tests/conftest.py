@@ -23,7 +23,7 @@ from sentinel.models import Agent, User
 from sentinel.security import create_access_token, generate_api_key, hash_secret
 
 BACKEND = Path(__file__).resolve().parent.parent
-TABLES = "alert_comments, alerts, events, agents, users, rule_state"
+TABLES = "audit_log, alert_comments, alerts, events, agents, users, rule_state"
 
 
 @pytest.fixture(scope="session", autouse=True)
