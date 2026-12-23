@@ -20,6 +20,9 @@ from sentinel.events import Event
 
 Predicate = Callable[[Event], bool]
 
+MAX_CONDITION_LENGTH = 2000
+MAX_DEPTH = 32  # nested parentheses and `not`s; deeper conditions are refused, not recursed
+
 _TOKEN = re.compile(r"\s*(\(|\)|[A-Za-z0-9_*.\-]+)")
 _AGG = re.compile(
     r"^\s*count\(\s*(?P<field>[\w.]+)?\s*\)"
@@ -66,6 +69,7 @@ class _Parser:
     def __init__(self, tokens: list[str], selections: Mapping[str, Selection]) -> None:
         self.tokens = tokens
         self.pos = 0
+        self.depth = 0
         self.selections = selections
 
     def peek(self) -> str | None:
@@ -102,14 +106,23 @@ class _Parser:
             return parts[0]
         return lambda e: all(p(e) for p in parts)
 
+    def nested[T](self, parse: Callable[[], T]) -> T:
+        self.depth += 1
+        if self.depth > MAX_DEPTH:
+            raise RuleError(f"condition is nested more than {MAX_DEPTH} levels deep")
+        try:
+            return parse()
+        finally:
+            self.depth -= 1
+
     def factor(self) -> Predicate:
         tok = self.take()
         low = tok.lower()
         if low == "not":
-            inner = self.factor()
+            inner = self.nested(self.factor)
             return lambda e: not inner(e)
         if tok == "(":
-            inner = self.expr()
+            inner = self.nested(self.expr)
             if self.take() != ")":
                 raise RuleError("missing closing parenthesis in condition")
             return inner
@@ -135,6 +148,8 @@ class _Parser:
 def compile_condition(
     condition: str, selections: Mapping[str, Selection]
 ) -> tuple[Predicate, Aggregation | None]:
+    if len(condition) > MAX_CONDITION_LENGTH:
+        raise RuleError(f"condition is longer than {MAX_CONDITION_LENGTH} characters")
     expr_text, sep, agg_text = condition.partition("|")
     predicate = _Parser(_tokenize(expr_text), selections).parse()
     if not sep:
