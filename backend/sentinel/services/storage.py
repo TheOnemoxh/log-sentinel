@@ -4,7 +4,8 @@ import ipaddress
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import insert, select, text
+from sqlalchemy import select, text
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sentinel.events import Event
@@ -20,6 +21,25 @@ def _valid_ip(value: str | None) -> str | None:
         return None
 
 
+def clean(value: Any) -> Any:
+    """Make attacker-controlled text storable.
+
+    PostgreSQL rejects NUL in text and JSONB, so one `GET /?x=%00` would otherwise fail
+    the whole batch. NUL becomes U+FFFD, recursively through `fields`.
+    """
+    if isinstance(value, str):
+        return value.replace("\x00", "\ufffd") if "\x00" in value else value
+    if isinstance(value, dict):
+        return {clean(k): clean(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [clean(v) for v in value]
+    return value
+
+
+def _cut(value: str | None, size: int) -> str | None:
+    return clean(value[:size]) if value else None
+
+
 def _row(event: Event) -> dict[str, Any]:
     src_ip = _valid_ip(event.src_ip)
     if event.src_ip and src_ip is None:
@@ -29,22 +49,24 @@ def _row(event: Event) -> dict[str, Any]:
         "id": event.id,
         "ts": event.ts,
         "received_at": datetime.now(UTC),
-        "source": event.source[:32],
-        "host": (event.host or None) and event.host[:255],
-        "category": event.category[:32],
-        "action": event.action[:64],
-        "outcome": event.outcome[:16],
+        "source": clean(event.source[:32]),
+        "host": _cut(event.host, 255),
+        "category": clean(event.category[:32]),
+        "action": clean(event.action[:64]),
+        "outcome": clean(event.outcome[:16]),
         "src_ip": src_ip,
-        "user": (event.user or None) and event.user[:255],
-        "message": event.message,
-        "fields": event.fields,
+        "user": _cut(event.user, 255),
+        "message": clean(event.message),
+        "fields": clean(event.fields),
         "agent_id": event.agent_id,
     }
 
 
 async def store_events(session: AsyncSession, events: list[Event]) -> None:
+    # Event ids derive from stream message ids, so a redelivered batch is a no-op here.
     if events:
-        await session.execute(insert(EventRecord), [_row(e) for e in events])
+        stmt = insert(EventRecord).on_conflict_do_nothing(index_elements=["id", "ts"])
+        await session.execute(stmt, [_row(e) for e in events])
 
 
 async def ensure_partitions(
