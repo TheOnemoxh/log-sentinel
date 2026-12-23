@@ -51,6 +51,9 @@ class AlertStatus(StrEnum):
         return self in (AlertStatus.new, AlertStatus.investigating)
 
 
+OPEN_STATUSES = (AlertStatus.new.value, AlertStatus.investigating.value)
+
+
 class Severity(StrEnum):
     informational = "informational"
     low = "low"

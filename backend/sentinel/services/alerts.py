@@ -9,10 +9,9 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sentinel.detection.engine import Detection
-from sentinel.models import Alert, AlertStatus, RuleState
+from sentinel.models import OPEN_STATUSES, Alert, AlertStatus, RuleState
 
 MAX_EVENT_IDS = 50
-_OPEN = (AlertStatus.new.value, AlertStatus.investigating.value)
 
 
 @dataclass(slots=True)
@@ -73,7 +72,7 @@ async def upsert_alert(
         .where(
             Alert.rule_id == cand.rule_id,
             Alert.entity == entity,
-            Alert.status.in_(_OPEN),
+            Alert.status.in_(OPEN_STATUSES),
             Alert.last_seen >= cand.ts - dedup_window,
         )
         .order_by(Alert.last_seen.desc())

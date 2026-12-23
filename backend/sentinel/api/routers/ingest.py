@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import update
 
 from sentinel.api.deps import CurrentAgent, RedisDep, SessionDep, rate_limit
@@ -16,7 +16,7 @@ BATCH_ID_TTL = 24 * 3600
 
 @router.post("/ingest", response_model=IngestOut, status_code=status.HTTP_202_ACCEPTED)
 async def ingest(
-    body: IngestIn, request: Request, agent: CurrentAgent, session: SessionDep, redis: RedisDep
+    body: IngestIn, agent: CurrentAgent, session: SessionDep, redis: RedisDep
 ) -> IngestOut:
     """Accept a batch of raw log lines from an agent and queue them for detection."""
     settings = get_settings()

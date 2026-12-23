@@ -7,11 +7,10 @@ from sqlalchemy import func, select, text
 from sentinel.api.deps import CurrentUser, RedisDep, SessionDep
 from sentinel.config import get_settings
 from sentinel.ml.model import load_cached
-from sentinel.models import Alert, AlertStatus, EventRecord
+from sentinel.models import OPEN_STATUSES, Alert, EventRecord
 from sentinel.services.queue import RawQueue
 
 router = APIRouter(tags=["stats"])
-_OPEN = (AlertStatus.new.value, AlertStatus.investigating.value)
 
 
 @router.get("/stats")
@@ -26,7 +25,9 @@ async def stats(session: SessionDep, redis: RedisDep, _: CurrentUser) -> dict[st
         .order_by("t")
     )
     open_by_severity = await session.execute(
-        select(Alert.severity, func.count()).where(Alert.status.in_(_OPEN)).group_by(Alert.severity)
+        select(Alert.severity, func.count())
+        .where(Alert.status.in_(OPEN_STATUSES))
+        .group_by(Alert.severity)
     )
     ip = Alert.group_key["src_ip"].astext
     top_ips = await session.execute(
