@@ -4,7 +4,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
-from sentinel.models import AlertStatus
+from sentinel.models import AlertStatus, Role
 
 
 class LoginIn(BaseModel):
@@ -30,22 +30,27 @@ class UserIn(BaseModel):
     email: EmailStr
     name: str = Field(min_length=1, max_length=255)
     password: str = Field(min_length=12, max_length=256)
-    role: Literal["admin", "analyst"] = "analyst"
+    role: Role = Role.analyst
 
 
 class LogLine(BaseModel):
-    line: str = Field(min_length=1)
+    # Schema bounds stop absurd payloads before parsing; the byte limit per line
+    # (SENTINEL_MAX_LINE_BYTES) is checked again in the router.
+    line: str = Field(min_length=1, max_length=16_384)
     source_type: Literal["syslog", "auth", "nginx"] = "syslog"
     host: str | None = Field(default=None, max_length=255)
 
 
 class IngestIn(BaseModel):
-    events: list[LogLine] = Field(min_length=1)
+    events: list[LogLine] = Field(min_length=1, max_length=10_000)
+    # Set by the agent per batch: a retried batch with the same id is accepted only once.
+    batch_id: str | None = Field(default=None, min_length=8, max_length=64, pattern=r"^[\w-]+$")
 
 
 class IngestOut(BaseModel):
     accepted: int
     rejected: int
+    duplicate: bool = False
 
 
 class EventOut(BaseModel):

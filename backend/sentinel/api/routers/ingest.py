@@ -11,6 +11,7 @@ from sentinel.schemas import IngestIn, IngestOut
 from sentinel.services.queue import RawQueue, RawRecord
 
 router = APIRouter(tags=["ingest"])
+BATCH_ID_TTL = 24 * 3600
 
 
 @router.post("/ingest", response_model=IngestOut, status_code=status.HTTP_202_ACCEPTED)
@@ -25,6 +26,10 @@ async def ingest(
             f"At most {settings.max_batch_events} events per request",
         )
     await rate_limit(redis, f"ingest:{agent.id}", settings.ingest_rate_per_minute)
+    batch_key = f"sentinel:batch:{agent.id}:{body.batch_id}" if body.batch_id else None
+    if batch_key and not await redis.set(batch_key, 1, nx=True, ex=BATCH_ID_TTL):
+        # The agent retried a batch we already queued (its response was lost): skip it.
+        return IngestOut(accepted=0, rejected=0, duplicate=True)
     now = datetime.now(UTC).isoformat()
     records, rejected = [], 0
     for item in body.events:
@@ -41,7 +46,12 @@ async def ingest(
                 received_at=now,
             )
         )
-    accepted = await RawQueue(redis).publish(records)
+    try:
+        accepted = await RawQueue(redis).publish(records)
+    except Exception:
+        if batch_key:
+            await redis.delete(batch_key)  # not queued: let the retry through
+        raise
     EVENTS_INGESTED.labels("http").inc(accepted)
     await session.execute(
         update(Agent)

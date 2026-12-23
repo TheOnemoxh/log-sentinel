@@ -6,10 +6,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from redis.asyncio import Redis
+from sqlalchemy import text
 
 from sentinel import __version__
+from sentinel.api.limits import BodyLimitMiddleware
 from sentinel.api.routers import agents, alerts, auth, events, ingest, rules, stats, ws
 from sentinel.config import get_settings
+from sentinel.db import get_sessionmaker
 from sentinel.detection.rules import load_rules
 
 
@@ -29,8 +32,10 @@ def create_app() -> FastAPI:
         version=__version__,
         description="Lightweight SIEM: log ingestion, Sigma-style detection, ML anomalies, triage.",
         lifespan=lifespan,
-        docs_url="/api/docs",
-        openapi_url="/api/openapi.json",
+        # The interactive docs are for development; production does not advertise its API.
+        docs_url=None if settings.is_production else "/api/docs",
+        redoc_url=None,
+        openapi_url=None if settings.is_production else "/api/openapi.json",
     )
     app.add_middleware(
         CORSMiddleware,
@@ -39,13 +44,12 @@ def create_app() -> FastAPI:
         allow_headers=["Authorization", "Content-Type", "X-API-Key"],
     )
 
+    app.add_middleware(BodyLimitMiddleware, max_bytes=settings.max_body_bytes)
+
     @app.middleware("http")
-    async def limits_and_headers(
+    async def security_headers(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        length = request.headers.get("content-length")
-        if length and length.isdigit() and int(length) > settings.max_body_bytes:
-            return JSONResponse({"detail": "Request body too large"}, status_code=413)
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
@@ -59,7 +63,31 @@ def create_app() -> FastAPI:
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz() -> dict[str, str]:
+        """Liveness: the process answers."""
         return {"status": "ok"}
+
+    async def readyz(request: Request) -> JSONResponse:
+        """Readiness: PostgreSQL and Redis both answer. Used by health checks and deploys."""
+        checks: dict[str, str] = {}
+        try:
+            async with get_sessionmaker()() as session:
+                await session.execute(text("SELECT 1"))
+            checks["postgres"] = "ok"
+        except Exception as exc:
+            checks["postgres"] = type(exc).__name__
+        try:
+            await request.app.state.redis.ping()
+            checks["redis"] = "ok"
+        except Exception as exc:
+            checks["redis"] = type(exc).__name__
+        ready = all(v == "ok" for v in checks.values())
+        return JSONResponse(
+            {"status": "ready" if ready else "not ready", "checks": checks},
+            status_code=200 if ready else 503,
+        )
+
+    app.add_api_route("/readyz", readyz, include_in_schema=False)
+    app.add_api_route("/api/v1/readyz", readyz, include_in_schema=False)
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics() -> PlainTextResponse:
