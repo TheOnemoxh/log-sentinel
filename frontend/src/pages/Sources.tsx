@@ -76,7 +76,7 @@ export function Sources() {
                 {agents.map((a) => (
                   <tr key={a.id} className={a.is_active ? '' : 'opacity-50'}>
                     <td className="px-4 py-2.5 font-mono text-[13px]">{a.name}</td>
-                    <td className="px-4 py-2.5 font-mono text-xs text-muted">lsk_{a.key_prefix}_…</td>
+                    <td className="px-4 py-2.5 font-mono text-xs text-muted">{a.key_prefix ? `lsk_${a.key_prefix}_…` : "hidden"}</td>
                     <td className="px-4 py-2.5 text-right tabular-nums">{compact(a.events_received)}</td>
                     <td className="px-4 py-2.5 text-right text-muted">{a.is_active ? (a.last_seen ? ago(a.last_seen) : 'never') : 'revoked'}</td>
                     {isAdmin && (

@@ -59,6 +59,7 @@ def create_app() -> FastAPI:
     for module in (auth, ingest, agents, events, alerts, rules, stats):
         app.include_router(module.router, prefix="/api/v1")
     app.include_router(auth.users, prefix="/api/v1")
+    app.include_router(auth.audit_router, prefix="/api/v1")
     app.include_router(ws.router, prefix="/api/v1")
 
     @app.get("/healthz", include_in_schema=False)

@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from sentinel.models import AlertStatus, Role
 
@@ -31,6 +31,28 @@ class UserIn(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     password: str = Field(min_length=12, max_length=256)
     role: Role = Role.analyst
+
+
+class UserPatch(BaseModel):
+    role: Role | None = None
+    is_active: bool | None = None
+    password: str | None = Field(default=None, min_length=12, max_length=256)
+
+
+class AuditOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    ts: datetime
+    actor_email: str | None
+    action: str
+    target: str | None
+    ip: str | None
+    detail: dict[str, Any]
+
+    @field_validator("ip", mode="before")
+    @classmethod
+    def _ip(cls, value: Any) -> str | None:
+        return None if value is None else str(value)
 
 
 class LogLine(BaseModel):
@@ -171,7 +193,7 @@ class AgentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: uuid.UUID
     name: str
-    key_prefix: str
+    key_prefix: str | None  # admins only: it narrows a key guess
     is_active: bool
     events_received: int
     last_seen: datetime | None

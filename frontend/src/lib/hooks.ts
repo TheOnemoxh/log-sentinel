@@ -42,7 +42,9 @@ export function useComment(id: string) {
   })
 }
 
-export const useUsers = () => useQuery({ queryKey: ['users'], queryFn: () => api<User[]>('/users') })
+// Only analysts and admins may list users (assignees); viewers would get a 403.
+export const useUsers = (enabled = true) =>
+  useQuery({ queryKey: ['users'], queryFn: () => api<User[]>('/users'), enabled })
 
 export const useEvents = (q: string, minutes: number, offset: number) =>
   useQuery({

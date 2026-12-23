@@ -31,7 +31,7 @@ export function useLiveAlerts(onNew: (a: LiveAlert) => void): LiveStatus {
       ws = new WebSocket(socketUrl())
       ws.onopen = () => ws?.send(token) // first message authenticates; tokens never go in URLs
       ws.onmessage = (msg) => {
-        const data = JSON.parse(String(msg.data)) as LiveAlert | { type: 'ready' }
+        const data = JSON.parse(String(msg.data)) as LiveAlert | { type: 'ready' | 'ping' }
         if ('type' in data) {
           setStatus('live')
           retry = 1000

@@ -433,3 +433,31 @@ async def test_viewer_is_read_only(app_client, viewer, session):
     )
     assert note.status_code == 403
     assert (await app_client.get("/api/v1/events", headers=headers)).status_code == 200
+
+
+async def test_admin_manages_users_and_actions_are_audited(app_client, admin, analyst, viewer):
+    patch = await app_client.patch(
+        f"/api/v1/users/{analyst.id}", json={"role": "viewer"}, headers=auth(admin)
+    )
+    assert patch.status_code == 200 and patch.json()["role"] == "viewer"
+    self_demote = await app_client.patch(
+        f"/api/v1/users/{admin.id}", json={"role": "analyst"}, headers=auth(admin)
+    )
+    assert self_demote.status_code == 409
+    denied = await app_client.patch(
+        f"/api/v1/users/{admin.id}", json={"is_active": False}, headers=auth(viewer)
+    )
+    assert denied.status_code == 403
+    await app_client.post(
+        "/api/v1/auth/login", json={"email": "admin@example.com", "password": "wrong"}
+    )
+    log = (await app_client.get("/api/v1/audit", headers=auth(admin))).json()
+    actions = [e["action"] for e in log]
+    assert "user.updated" in actions and "login.failed" in actions
+    assert (await app_client.get("/api/v1/audit", headers=auth(analyst))).status_code == 403
+
+
+async def test_agent_key_prefix_is_admin_only(app_client, admin, viewer, agent_key):
+    as_admin = (await app_client.get("/api/v1/agents", headers=auth(admin))).json()
+    as_viewer = (await app_client.get("/api/v1/agents", headers=auth(viewer))).json()
+    assert as_admin[0]["key_prefix"] and as_viewer[0]["key_prefix"] is None

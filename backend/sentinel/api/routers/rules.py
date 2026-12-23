@@ -12,6 +12,7 @@ from sentinel.detection.rules import Rule, parse_rule, validate_references
 from sentinel.events import Event
 from sentinel.models import EventRecord, RuleState
 from sentinel.schemas import RuleOut, RulePatch, RuleTestIn, RuleTestMatch, RuleTestOut
+from sentinel.services.audit import audit
 from sentinel.services.rule_state import sync_rule_state
 from sentinel.services.storage import record_to_event
 
@@ -47,15 +48,24 @@ async def list_rules(request: Request, session: SessionDep, _: CurrentUser) -> l
 
 @router.patch("/{rule_id}", response_model=RuleOut)
 async def toggle_rule(
-    rule_id: str, body: RulePatch, request: Request, session: SessionDep, _: AdminUser
+    rule_id: str, body: RulePatch, request: Request, session: SessionDep, admin: AdminUser
 ) -> RuleOut:
     rule = next((r for r in _rules(request) if r.id == rule_id), None)
     if rule is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Rule not found")
     await sync_rule_state(session, [rule])
     state = await session.get(RuleState, rule_id, with_for_update=True)
-    assert state is not None
+    if state is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Rule not found")
     state.enabled = body.enabled
+    audit(
+        session,
+        "rule.toggled",
+        actor=admin,
+        target=rule_id,
+        request=request,
+        detail={"enabled": body.enabled},
+    )
     await session.commit()
     # Workers pick the change up on their next refresh (every 30 seconds).
     return RuleOut(

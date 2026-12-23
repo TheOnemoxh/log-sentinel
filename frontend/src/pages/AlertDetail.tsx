@@ -63,10 +63,10 @@ export function AlertDetail() {
   const { data: alert, error } = useAlert(id)
   const update = useUpdateAlert(id)
   const comment = useComment(id)
-  const { data: users } = useUsers()
   const [body, setBody] = useState('')
   const { user } = useAuth()
   const canTriage = user?.role !== 'viewer'
+  const { data: users } = useUsers(canTriage)
 
   if (error) return <ErrorNote error={error} />
   if (!alert) return null

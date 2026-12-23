@@ -1,6 +1,8 @@
 import asyncio
+import uuid
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from sqlalchemy import func, select
 
 from sentinel.api.deps import (
@@ -12,9 +14,10 @@ from sentinel.api.deps import (
     rate_limit,
 )
 from sentinel.config import get_settings
-from sentinel.models import User
-from sentinel.schemas import LoginIn, TokenOut, UserIn, UserOut
+from sentinel.models import AuditEntry, Role, User
+from sentinel.schemas import AuditOut, LoginIn, TokenOut, UserIn, UserOut, UserPatch
 from sentinel.security import DUMMY_HASH, create_access_token, hash_secret, verify_secret
+from sentinel.services.audit import audit
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -44,8 +47,12 @@ async def login(body: LoginIn, request: Request, session: SessionDep, redis: Red
             pipe.incr(failures_key)
             pipe.expire(failures_key, settings.login_lockout_minutes * 60)
             await pipe.execute()
+        audit(session, "login.failed", actor_email=email[:255], request=request)
+        await session.commit()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password")
     await redis.delete(failures_key)
+    audit(session, "login.succeeded", actor=user, request=request)
+    await session.commit()
     return TokenOut(
         access_token=create_access_token(user.id, user.role), user=UserOut.model_validate(user)
     )
@@ -66,7 +73,9 @@ async def list_users(session: SessionDep, _: AnalystUser) -> list[User]:
 
 
 @users.post("", response_model=UserOut, status_code=201)
-async def create_user(body: UserIn, session: SessionDep, _: AdminUser) -> User:
+async def create_user(
+    body: UserIn, request: Request, session: SessionDep, admin: AdminUser
+) -> User:
     exists = await session.scalar(select(User).where(func.lower(User.email) == body.email.lower()))
     if exists:
         raise HTTPException(status.HTTP_409_CONFLICT, "Email already registered")
@@ -77,5 +86,52 @@ async def create_user(body: UserIn, session: SessionDep, _: AdminUser) -> User:
         role=body.role,
     )
     session.add(user)
+    audit(
+        session,
+        "user.created",
+        actor=admin,
+        target=user.email,
+        request=request,
+        detail={"role": body.role},
+    )
     await session.commit()
     return user
+
+
+@users.patch("/{user_id}", response_model=UserOut)
+async def update_user(
+    user_id: uuid.UUID, body: UserPatch, request: Request, session: SessionDep, admin: AdminUser
+) -> User:
+    """Change a role, deactivate an account or reset a password (admins only)."""
+    user = await session.get(User, user_id)
+    if user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    if user.id == admin.id and (body.role not in (None, Role.admin) or body.is_active is False):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Admins cannot demote or disable themselves")
+    changes: dict[str, object] = {}
+    if body.role is not None:
+        user.role = changes["role"] = body.role.value
+    if body.is_active is not None:
+        user.is_active = changes["is_active"] = body.is_active
+    if body.password is not None:
+        user.password_hash = await asyncio.to_thread(hash_secret, body.password)
+        changes["password_reset"] = True
+    audit(session, "user.updated", actor=admin, target=user.email, request=request, detail=changes)
+    await session.commit()
+    return user
+
+
+audit_router = APIRouter(prefix="/audit", tags=["audit"])
+
+
+@audit_router.get("", response_model=list[AuditOut])
+async def list_audit(
+    session: SessionDep,
+    _: AdminUser,
+    action: Annotated[str | None, Query(max_length=64)] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> list[AuditEntry]:
+    query = select(AuditEntry).order_by(AuditEntry.id.desc()).limit(limit)
+    if action:
+        query = query.where(AuditEntry.action == action)
+    return list(await session.scalars(query))

@@ -14,11 +14,13 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    Identity,
     Index,
     Integer,
     String,
     Text,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import INET, JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -110,7 +112,10 @@ class Alert(Base):
         back_populates="alert", order_by="AlertComment.created_at", cascade="all, delete-orphan"
     )
 
-    __table_args__ = (Index("ix_alerts_dedup", "rule_id", "entity", "last_seen"),)
+    __table_args__ = (
+        Index("ix_alerts_dedup", "rule_id", "entity", "last_seen"),
+        Index("ix_alerts_status_last_seen", "status", text("last_seen DESC")),
+    )
 
 
 class AlertComment(Base):
@@ -165,3 +170,18 @@ class RuleState(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=utcnow
     )
+
+
+class AuditEntry(Base):
+    """Who did what: logins, rule toggles, agent keys, user changes. Append-only."""
+
+    __tablename__ = "audit_log"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    actor_email: Mapped[str | None] = mapped_column(String(255))
+    action: Mapped[str] = mapped_column(String(64))
+    target: Mapped[str | None] = mapped_column(String(255))
+    ip: Mapped[str | None] = mapped_column(INET)
+    detail: Mapped[dict[str, Any]] = mapped_column(default=dict)
