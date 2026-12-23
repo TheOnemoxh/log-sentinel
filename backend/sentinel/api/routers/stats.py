@@ -6,7 +6,7 @@ from sqlalchemy import func, select, text
 
 from sentinel.api.deps import CurrentUser, RedisDep, SessionDep
 from sentinel.config import get_settings
-from sentinel.ml.model import AnomalyModel
+from sentinel.ml.model import load_cached
 from sentinel.models import Alert, AlertStatus, EventRecord
 from sentinel.services.queue import RawQueue
 
@@ -68,5 +68,5 @@ async def stats(session: SessionDep, redis: RedisDep, _: CurrentUser) -> dict[st
 
 @router.get("/model")
 async def model_info(_: CurrentUser) -> dict[str, Any]:
-    model = AnomalyModel.load(get_settings().model_path)
+    model = load_cached(get_settings().model_path)
     return {"loaded": model is not None, **(model.info() if model else {})}

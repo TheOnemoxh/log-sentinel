@@ -1,5 +1,6 @@
 """Isolation Forest anomaly model with per-feature explanations."""
 
+import hashlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -136,10 +137,46 @@ class AnomalyModel:
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         joblib.dump(self, path)
+        _digest_path(path).write_text(_sha256(path) + "\n")
 
     @staticmethod
     def load(path: Path) -> "AnomalyModel | None":
+        """Load a model written by `sentinel train`, refusing one whose checksum does not match.
+
+        joblib uses pickle, which runs code from the file: a tampered model must not load.
+        """
         if not path.exists():
             return None
-        model = joblib.load(path)  # only files this project wrote: see `sentinel train`
+        digest = _digest_path(path)
+        if not digest.exists() or digest.read_text().strip() != _sha256(path):
+            raise ValueError(f"model checksum missing or wrong for {path}; retrain it")
+        model = joblib.load(path)
         return model if isinstance(model, AnomalyModel) else None
+
+
+_cache: dict[Path, tuple[float, "AnomalyModel | None"]] = {}
+
+
+def load_cached(path: Path) -> AnomalyModel | None:
+    """Load the model once per file version; the API asks for it on every dashboard refresh."""
+    try:
+        mtime = path.stat().st_mtime
+    except FileNotFoundError:
+        return None
+    hit = _cache.get(path)
+    if hit is None or hit[0] != mtime:
+        hit = (mtime, AnomalyModel.load(path))
+        _cache[path] = hit
+    return hit[1]
+
+
+def _digest_path(path: Path) -> Path:
+    return path.with_name(path.name + ".sha256")
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()

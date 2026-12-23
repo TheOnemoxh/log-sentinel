@@ -13,3 +13,4 @@ node_modules/
 frontend/dist/
 frontend/test-results/
 *.log
+backend/models/*.sha256
