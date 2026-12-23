@@ -7,15 +7,18 @@ COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-install-project
 COPY . .
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev
-# Train the anomaly model on simulated traffic so the image works out of the box.
+# Train the anomaly model on simulated traffic (fixed seed) so the image works out of the box.
 RUN /app/.venv/bin/sentinel train --output /app/models/anomaly.joblib --report /app/models/report.json
 
 FROM python:3.13-slim AS runtime
-RUN useradd --create-home --uid 10001 sentinel
+RUN useradd --create-home --uid 10001 sentinel \
+    && mkdir /shared && chown sentinel:sentinel /shared
 WORKDIR /app
-COPY --from=builder --chown=sentinel:sentinel /app /app
+# Code and model stay owned by root: the service user can read them but not change them.
+COPY --from=builder /app /app
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1
 USER sentinel
+VOLUME /shared
 EXPOSE 8000 5514/udp 5514/tcp
-HEALTHCHECK --interval=15s --timeout=3s CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')" || exit 1
+# Health checks are per service in docker-compose.yml (API, worker heartbeat, syslog socket).
 CMD ["sentinel", "api"]
