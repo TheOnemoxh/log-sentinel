@@ -4,9 +4,12 @@ import asyncio
 import contextlib
 import json
 import os
+import signal
 import socket
+import tempfile
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -21,6 +24,8 @@ from sentinel.detection.store import RedisWindowStore
 from sentinel.events import Event
 from sentinel.metrics import (
     ALERTS_CREATED,
+    BATCH_FAILURES,
+    DEAD_LETTERED,
     DETECTION_LATENCY,
     DETECTIONS,
     EVENTS_PROCESSED,
@@ -42,9 +47,15 @@ from sentinel.services.storage import drop_old_partitions, ensure_partitions, st
 
 log = structlog.get_logger()
 
+# Event ids are derived from stream message ids: reprocessing a message (after a crash or
+# a lost ACK) yields the same id, so storage and sliding windows stay idempotent.
+_EVENT_NS = uuid.UUID("6f0c3a8e-5b7d-4c1e-9a2f-3d4e5f607182")
 
-def to_event(rec: RawRecord) -> Event:
+
+def to_event(rec: RawRecord, message_id: str | None = None) -> Event:
     event = parse_line(rec.line, rec.source_type, host=rec.host)
+    if message_id:
+        event.id = uuid.uuid5(_EVENT_NS, message_id)
     if rec.agent_id:
         with contextlib.suppress(ValueError):
             event.agent_id = uuid.UUID(rec.agent_id)
@@ -114,8 +125,8 @@ class Worker:
             return []
         received = {}
         events: list[Event] = []
-        for _, rec in messages:
-            event = to_event(rec)
+        for mid, rec in messages:
+            event = to_event(rec, mid)
             events.append(event)
             if rec.received_at:
                 received[event.id] = datetime.fromisoformat(rec.received_at)
@@ -153,6 +164,42 @@ class Worker:
                 DETECTION_LATENCY.observe((now - t).total_seconds())
         await self.publish(changed, created)
         return changed
+
+    async def process(self, batch: list[tuple[str, RawRecord]]) -> None:
+        """Handle a batch; if it fails, isolate the bad message instead of retrying forever.
+
+        The batch is halved until the failing message is alone. A lone message that fails is
+        left pending: `recover` retries it and, after `max_deliveries`, dead-letters it.
+        """
+        try:
+            await self.handle(batch)
+        except Exception as exc:
+            if len(batch) == 1:
+                log.warning("worker.message_failed", id=batch[0][0], error=str(exc)[:200])
+                return
+            BATCH_FAILURES.inc()
+            log.warning("worker.batch_failed", size=len(batch), error=str(exc)[:200])
+            mid = len(batch) // 2
+            await self.process(batch[:mid])
+            await self.process(batch[mid:])
+
+    async def recover(self) -> None:
+        """Retry messages left pending (by a crash or a failure); dead-letter repeat offenders."""
+        pending = await self.queue.reclaim(self.consumer)
+        if not pending:
+            return
+        counts = await self.queue.deliveries([mid for mid, _ in pending])
+        retry = []
+        for mid, rec in pending:
+            if counts.get(mid, 0) > self.settings.max_deliveries:
+                await self.queue.dead_letter(mid, rec, "failed too many times")
+                DEAD_LETTERED.inc()
+                log.error("worker.dead_lettered", id=mid, deliveries=counts.get(mid))
+            else:
+                retry.append((mid, rec))
+        if retry:
+            log.info("worker.reclaimed", messages=len(retry))
+            await self.process(retry)
 
     async def publish(self, changed: list[dict[str, Any]], created: list[dict[str, Any]]) -> None:
         # Only the latest state of each alert goes to the dashboard.
@@ -209,21 +256,16 @@ class Worker:
                 self._every(self.settings.anomaly_interval_seconds, self.run_anomaly_detection)
             ),
             asyncio.create_task(self._every(3600, self.maintenance)),
+            asyncio.create_task(self._every(30, self.recover)),
         ]
         try:
-            pending = await self.queue.reclaim(self.consumer)
-            if pending:
-                log.info("worker.reclaimed", messages=len(pending))
-                await self.handle(pending)
+            await self.recover()
             while not self._stop.is_set():
+                self.heartbeat()
                 batch = await self.queue.read(self.consumer, count=500, block_ms=1000)
                 if batch:
-                    try:
-                        await self.handle(batch)
-                    except Exception:
-                        # Leave the batch unacknowledged; it is reclaimed after the idle timeout.
-                        log.exception("worker.batch_failed", size=len(batch))
-                        await asyncio.sleep(1)
+                    await self.process(batch)
+            log.info("worker.stopped")
         finally:
             for task in background:
                 task.cancel()
@@ -232,13 +274,31 @@ class Worker:
     def stop(self) -> None:
         self._stop.set()
 
+    def heartbeat(self) -> None:
+        """Touch a file the container health check reads: a stuck loop stops touching it."""
+        with contextlib.suppress(OSError):
+            HEARTBEAT_FILE.touch()
+
+
+HEARTBEAT_FILE = Path(tempfile.gettempdir()) / "worker-heartbeat"
+
 
 async def main() -> None:
+    from prometheus_client import start_http_server
+
     from sentinel.db import get_sessionmaker
     from sentinel.logging import configure_logging
 
     configure_logging()
     settings = get_settings()
+    start_http_server(settings.metrics_port)
     redis = Redis.from_url(settings.redis_url)
     worker = Worker(redis, get_sessionmaker(), settings)
-    await worker.run()
+    # `docker stop` sends SIGTERM: finish the current batch, then exit cleanly.
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, worker.stop)
+    try:
+        await worker.run()
+    finally:
+        await redis.aclose()

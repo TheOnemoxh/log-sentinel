@@ -84,6 +84,33 @@ class RawQueue:
         )
         return self._decode(resp[1])
 
+    async def deliveries(self, ids: list[str]) -> dict[str, int]:
+        """How many times each pending message has been delivered (XPENDING)."""
+        if not ids:
+            return {}
+        out: dict[str, int] = {}
+        for mid in ids:
+            rows = await self.redis.xpending_range(
+                self.stream, self.group, min=mid, max=mid, count=1
+            )
+            for row in rows:
+                raw_id = row["message_id"]
+                key = raw_id.decode() if isinstance(raw_id, bytes) else str(raw_id)
+                out[key] = int(row["times_delivered"])
+        return out
+
+    async def dead_letter(self, mid: str, rec: RawRecord, error: str) -> None:
+        """Park a message that keeps failing, with the reason, and take it off the queue."""
+        settings = get_settings()
+        payload = {"id": mid, "error": error[:500], "record": asdict(rec)}
+        await self.redis.xadd(
+            settings.dead_letter_stream,
+            {"d": json.dumps(payload, separators=(",", ":"))},
+            maxlen=10_000,
+            approximate=True,
+        )
+        await self.ack([mid])
+
     async def ack(self, ids: list[str]) -> None:
         if ids:
             await self.redis.xack(self.stream, self.group, *ids)

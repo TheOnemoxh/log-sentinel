@@ -12,3 +12,7 @@ DETECTION_LATENCY = Histogram(
     buckets=(0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30),
 )
 QUEUE_LAG = Gauge("sentinel_queue_lag", "Messages waiting in the ingest stream")
+DEAD_LETTERED = Counter(
+    "sentinel_dead_lettered_total", "Messages moved to the dead-letter stream after failing"
+)
+BATCH_FAILURES = Counter("sentinel_batch_failures_total", "Batches that failed and were split")
