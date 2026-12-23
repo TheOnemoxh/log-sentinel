@@ -18,6 +18,7 @@ add_secret ADMIN_PASSWORD "$(openssl rand -hex 16)"
 add_secret ANALYST_PASSWORD "$(openssl rand -hex 16)"
 add_secret VIEWER_PASSWORD sentinel-demo-2026
 add_secret SENTINEL_WEBHOOK_URLS '[]'
+add_secret SENTINEL_PUBLIC_URL https://sentinel.157-137-213-33.sslip.io
 
 compose=(docker compose -p log-sentinel -f docker-compose.yml -f deploy/compose.demo.yml --profile demo)
 images=(log-sentinel-backend log-sentinel-dashboard)

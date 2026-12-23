@@ -15,6 +15,8 @@ x-backend: &backend
     SENTINEL_JWT_SECRET: ${SENTINEL_JWT_SECRET:-change-me-in-production-please-32b}
     SENTINEL_CORS_ORIGINS: '["http://localhost:8080"]'
     SENTINEL_WEBHOOK_URLS: ${SENTINEL_WEBHOOK_URLS:-[]}
+    SENTINEL_PUBLIC_URL: ${SENTINEL_PUBLIC_URL:-http://localhost:8080}
+    SENTINEL_SYSLOG_TZ: ${SENTINEL_SYSLOG_TZ:-UTC}
   depends_on:
     migrate: { condition: service_completed_successfully }
     redis: { condition: service_healthy }
