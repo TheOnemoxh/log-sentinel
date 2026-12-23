@@ -1,14 +1,16 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 
+import structlog
 from fastapi import APIRouter, HTTPException, Request, status
 from sqlalchemy import select
 
 from sentinel.api.deps import AdminUser, AnalystUser, CurrentUser, RedisDep, SessionDep, rate_limit
 from sentinel.api.routers.events import event_out
+from sentinel.config import get_settings
 from sentinel.detection.engine import Detection, Engine
 from sentinel.detection.matchers import RuleError
-from sentinel.detection.rules import Rule, parse_rule, validate_references
+from sentinel.detection.rules import Rule, load_rules, parse_rule, rules_mtime, validate_references
 from sentinel.events import Event
 from sentinel.models import EventRecord, RuleState
 from sentinel.schemas import RuleOut, RulePatch, RuleTestIn, RuleTestMatch, RuleTestOut
@@ -16,6 +18,7 @@ from sentinel.services.audit import audit
 from sentinel.services.rule_state import sync_rule_state
 from sentinel.services.storage import record_to_event
 
+log = structlog.get_logger()
 router = APIRouter(prefix="/rules", tags=["rules"])
 DRY_RUN_LIMIT = 5_000
 DRY_RUN_SECONDS = 10.0
@@ -23,7 +26,18 @@ DRY_RUNS_PER_MINUTE = 10
 
 
 def _rules(request: Request) -> list[Rule]:
-    rules: list[Rule] = request.app.state.rules
+    """The loaded rules, reloaded when a file changes (the workers do the same), so the
+    API never shows a different rule set from the one that is detecting."""
+    state = request.app.state
+    directory = get_settings().rules_dir
+    mtime = rules_mtime(directory)
+    if mtime != state.rules_mtime:
+        try:
+            state.rules = load_rules(directory)
+        except RuleError:
+            log.exception("rules.reload_failed")  # keep serving the last good set
+        state.rules_mtime = mtime
+    rules: list[Rule] = state.rules
     return rules
 
 

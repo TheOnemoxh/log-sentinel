@@ -251,3 +251,8 @@ def validate_references(rules: list[Rule]) -> None:
                 raise RuleError(f"{rule.id}: correlation references unknown rule {step.rule_id!r}")
             if ref.correlation is not None:
                 raise RuleError(f"{rule.id}: correlations cannot reference correlations")
+
+
+def rules_mtime(directory: Path) -> float:
+    """Newest modification time of the rule files, to notice edits without a restart."""
+    return max((p.stat().st_mtime for p in directory.rglob("*.y*ml")), default=0.0)

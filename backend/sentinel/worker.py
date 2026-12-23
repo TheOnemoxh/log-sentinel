@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from sentinel.config import Settings, get_settings
 from sentinel.detection.engine import Detection, Engine
-from sentinel.detection.rules import load_rules
+from sentinel.detection.rules import load_rules, rules_mtime
 from sentinel.detection.store import RedisWindowStore
 from sentinel.events import Event
 from sentinel.metrics import (
@@ -106,8 +106,7 @@ class Worker:
         self._notifications: set[asyncio.Task[dict[str, bool]]] = set()
 
     def _dir_mtime(self) -> float:
-        paths = list(self.settings.rules_dir.rglob("*.y*ml"))
-        return max((p.stat().st_mtime for p in paths), default=0.0)
+        return rules_mtime(self.settings.rules_dir)
 
     async def setup(self) -> None:
         await self.queue.ensure_group()
@@ -161,19 +160,26 @@ class Worker:
         async with self.sessionmaker.begin() as session:
             await store_events(session, events)
             hits: dict[str, tuple[int, datetime]] = {}
+            # One upsert per (rule, entity) per batch: a burst of 500 failed logins from one
+            # address is one row lock and one round trip, not 500.
+            grouped: dict[tuple[str, str], list[Detection]] = {}
             for d in detections:
-                result = await upsert_alert(
-                    session,
-                    AlertCandidate.from_detection(d),
-                    timedelta(minutes=self.settings.dedup_window_minutes),
-                )
+                grouped.setdefault((d.rule.id, d.entity), []).append(d)
                 n, last = hits.get(d.rule.id, (0, d.ts))
                 hits[d.rule.id] = (n + 1, max(last, d.ts))
                 DETECTIONS.labels(d.rule.id).inc()
+            for group in grouped.values():
+                cand = AlertCandidate.from_detection(group[-1])
+                cand.count = len(group)
+                cand.event_ids = [str(d.event.id) for d in group]
+                result = await upsert_alert(
+                    session, cand, timedelta(minutes=self.settings.dedup_window_minutes)
+                )
                 await session.flush()
                 payload = alert_to_dict(result.alert) | {"created": result.created}
                 changed.append(payload)
                 if result.created:
+                    result.alert.first_seen = min(d.ts for d in group)
                     created.append(payload)
                     ALERTS_CREATED.labels(result.alert.severity).inc()
             await record_rule_hits(session, hits)

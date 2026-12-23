@@ -13,14 +13,17 @@ from sentinel.api.limits import BodyLimitMiddleware
 from sentinel.api.routers import agents, alerts, auth, events, ingest, rules, stats, ws
 from sentinel.config import get_settings
 from sentinel.db import get_sessionmaker
-from sentinel.detection.rules import load_rules
+from sentinel.detection.rules import load_rules, rules_mtime
+from sentinel.logging import configure_logging
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
+    configure_logging(json=settings.is_production)
     app.state.redis = Redis.from_url(settings.redis_url)
     app.state.rules = load_rules(settings.rules_dir)
+    app.state.rules_mtime = rules_mtime(settings.rules_dir)
     yield
     await app.state.redis.aclose()
 
