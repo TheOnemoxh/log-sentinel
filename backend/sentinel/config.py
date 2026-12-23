@@ -48,6 +48,8 @@ class Settings(BaseSettings):
     anomaly_interval_seconds: int = 300
 
     webhook_urls: list[str] = Field(default_factory=list)
+    # Base URL of the dashboard, for links in notifications (e.g. https://sentinel.example.com).
+    public_url: str | None = None
 
     # Syslog lines carry no year or zone (RFC 3164); they are read in this zone.
     syslog_tz: str = "UTC"

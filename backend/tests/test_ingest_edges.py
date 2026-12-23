@@ -142,7 +142,21 @@ def test_webhook_payload_formats():
     assert format_payload("https://example.com/hook", alert) == {
         "type": "alert.created",
         "alert": alert,
+        "url": None,
     }
+
+
+def test_webhook_text_from_logs_cannot_inject_markup():
+    alert = {
+        "id": "1",
+        "title": "SSH brute force",
+        "severity": "high",
+        "entity": "user=<!channel> [click](https://evil.example) @everyone",
+    }
+    slack = format_payload("https://hooks.slack.com/services/x", alert)["text"]
+    assert "<!channel>" not in slack and "&lt;!channel&gt;" in slack
+    discord = format_payload("https://discord.com/api/webhooks/1/x", alert)["content"]
+    assert "[click](https" not in discord and "\\@everyone" in discord
 
 
 @respx.mock

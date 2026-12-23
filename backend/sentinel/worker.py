@@ -82,6 +82,7 @@ class Worker:
         self.model: AnomalyModel | None = None
         self._rules_mtime = self._dir_mtime()
         self._stop = asyncio.Event()
+        self._notifications: set[asyncio.Task[dict[str, bool]]] = set()
 
     def _dir_mtime(self) -> float:
         paths = list(self.settings.rules_dir.rglob("*.y*ml"))
@@ -207,8 +208,15 @@ class Worker:
         for alert in latest.values():
             await self.redis.publish(self.settings.alerts_channel, json.dumps(alert))
         if self.settings.webhook_urls:
+            # In the background: a slow webhook must not hold up detection.
             for alert in created:
-                await send_webhooks(self.settings.webhook_urls, alert, self.http)
+                task = asyncio.create_task(
+                    send_webhooks(
+                        self.settings.webhook_urls, alert, self.http, self.settings.public_url
+                    )
+                )
+                self._notifications.add(task)
+                task.add_done_callback(self._notifications.discard)
 
     async def run_anomaly_detection(self, now: datetime | None = None) -> int:
         """Score every closed bucket not scored yet (at most the last three)."""
@@ -288,6 +296,8 @@ class Worker:
         finally:
             for task in background:
                 task.cancel()
+            if self._notifications:  # let in-flight notifications finish
+                await asyncio.wait(self._notifications, timeout=20)
             await self.http.aclose()
 
     def stop(self) -> None:

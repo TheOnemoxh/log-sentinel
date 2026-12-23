@@ -16,3 +16,4 @@ DEAD_LETTERED = Counter(
     "sentinel_dead_lettered_total", "Messages moved to the dead-letter stream after failing"
 )
 BATCH_FAILURES = Counter("sentinel_batch_failures_total", "Batches that failed and were split")
+WEBHOOK_FAILURES = Counter("sentinel_webhook_failures_total", "Alert notifications not delivered")
