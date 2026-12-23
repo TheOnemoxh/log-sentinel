@@ -12,11 +12,31 @@ from sentinel.services.storage import recent_events
 ML_RULE_ID = "ml-anomalous-behavior"
 
 
+def last_closed_bucket(now: datetime, bucket_seconds: int, grace_seconds: int = 0) -> datetime:
+    """Start of the newest bucket that ended at least `grace_seconds` ago."""
+    end = (int(now.timestamp()) - grace_seconds) // bucket_seconds * bucket_seconds
+    return datetime.fromtimestamp(end - bucket_seconds, UTC)
+
+
 async def score_recent(
-    session: AsyncSession, model: AnomalyModel, bucket_seconds: int, now: datetime | None = None
+    session: AsyncSession,
+    model: AnomalyModel,
+    bucket_seconds: int,
+    now: datetime | None = None,
+    grace_seconds: int = 0,
 ) -> list[AlertCandidate]:
-    now = now or datetime.now(UTC)
-    events = await recent_events(session, now - timedelta(seconds=bucket_seconds), limit=200_000)
+    """Score the newest closed bucket (see score_bucket)."""
+    start = last_closed_bucket(now or datetime.now(UTC), bucket_seconds, grace_seconds)
+    return await score_bucket(session, model, bucket_seconds, start)
+
+
+async def score_bucket(
+    session: AsyncSession, model: AnomalyModel, bucket_seconds: int, start: datetime
+) -> list[AlertCandidate]:
+    """Score one whole bucket, aligned like the training data (not a sliding last-N-seconds
+    window, which would split each address across two half-empty buckets)."""
+    end = start + timedelta(seconds=bucket_seconds)
+    events = await recent_events(session, start, limit=200_000, until=end)
     windows = featurize(events, bucket_seconds=bucket_seconds)
     candidates: list[AlertCandidate] = []
     for window, exp in zip(windows, model.predict(windows), strict=True):
@@ -34,7 +54,7 @@ async def score_recent(
                 group_key={"src_ip": window.src_ip},
                 mitre=[],
                 ts=window.end,
-                event_ids=[],
+                event_ids=window.event_ids,
                 count=window.events,
                 explanation={
                     "anomaly_score": round(exp.score, 4),

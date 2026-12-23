@@ -101,10 +101,13 @@ async def drop_old_partitions(session: AsyncSession, keep_days: int) -> list[str
     return dropped
 
 
-async def recent_events(session: AsyncSession, since: datetime, limit: int) -> list[Event]:
-    rows = await session.scalars(
-        select(EventRecord).where(EventRecord.ts >= since).order_by(EventRecord.ts).limit(limit)
-    )
+async def recent_events(
+    session: AsyncSession, since: datetime, limit: int, until: datetime | None = None
+) -> list[Event]:
+    query = select(EventRecord).where(EventRecord.ts >= since)
+    if until is not None:
+        query = query.where(EventRecord.ts < until)
+    rows = await session.scalars(query.order_by(EventRecord.ts).limit(limit))
     return [record_to_event(r) for r in rows]
 
 

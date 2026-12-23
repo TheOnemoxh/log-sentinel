@@ -31,7 +31,7 @@ from sentinel.metrics import (
     EVENTS_PROCESSED,
     QUEUE_LAG,
 )
-from sentinel.ml.job import score_recent
+from sentinel.ml.job import last_closed_bucket, score_bucket
 from sentinel.ml.model import AnomalyModel
 from sentinel.parsers import parse_line
 from sentinel.services.alerts import (
@@ -211,11 +211,30 @@ class Worker:
                 await send_webhooks(self.settings.webhook_urls, alert, self.http)
 
     async def run_anomaly_detection(self, now: datetime | None = None) -> int:
-        if self.model is None:
+        """Score every closed bucket not scored yet (at most the last three)."""
+        model = self.model
+        if model is None:
             return 0
+        size = self.settings.anomaly_interval_seconds
+        latest = last_closed_bucket(
+            now or datetime.now(UTC), size, self.settings.anomaly_grace_seconds
+        )
+        raw = await self.redis.get(ML_WATERMARK)
+        done = datetime.fromtimestamp(float(raw), UTC) if raw else None
+        starts = [latest - timedelta(seconds=size * k) for k in (2, 1, 0)]
+        starts = [s for s in starts if done is None or s > done]
+        if done is None:
+            starts = starts[-1:]
+        total = 0
+        for start in starts:
+            total += await self._score(model, start)
+            await self.redis.set(ML_WATERMARK, start.timestamp())
+        return total
+
+    async def _score(self, model: AnomalyModel, start: datetime) -> int:
         async with self.sessionmaker.begin() as session:
-            candidates = await score_recent(
-                session, self.model, self.settings.anomaly_interval_seconds, now
+            candidates = await score_bucket(
+                session, model, self.settings.anomaly_interval_seconds, start
             )
             changed, created = [], []
             for cand in candidates:
@@ -280,6 +299,7 @@ class Worker:
             HEARTBEAT_FILE.touch()
 
 
+ML_WATERMARK = "sentinel:ml:scored_until"  # start of the last bucket the model scored
 HEARTBEAT_FILE = Path(tempfile.gettempdir()) / "worker-heartbeat"
 
 

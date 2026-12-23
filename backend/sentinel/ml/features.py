@@ -3,7 +3,7 @@
 import math
 from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
 from sentinel.events import Event
@@ -19,6 +19,7 @@ FEATURES = (
     "distinct_user_agents",
     "peak_per_10s_log",
 )
+EVIDENCE_SAMPLE = 20
 UNBOUNDED = frozenset(f for f in FEATURES if not f.endswith("_ratio"))
 FEATURE_LABELS = {
     "events_log": "event volume",
@@ -40,6 +41,7 @@ class EntityWindow:
     end: datetime
     vector: list[float]
     events: int
+    event_ids: list[str] = field(default_factory=list)  # a sample, shown as evidence
 
     def as_dict(self) -> dict[str, float]:
         return dict(zip(FEATURES, self.vector, strict=True))
@@ -71,6 +73,7 @@ def featurize(events: Iterable[Event], bucket_seconds: int = 300) -> list[Entity
                 start=ts_sorted[0],
                 end=ts_sorted[-1],
                 events=n,
+                event_ids=[str(e.id) for e in evs[:EVIDENCE_SAMPLE]],
                 vector=[
                     math.log1p(n),
                     failures / n,
