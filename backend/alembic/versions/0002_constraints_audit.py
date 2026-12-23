@@ -31,9 +31,7 @@ _CHECKS = {
 def upgrade() -> None:
     for (table, name), condition in _CHECKS.items():
         op.create_check_constraint(name, table, condition)
-    op.create_index(
-        "ix_alerts_status_last_seen", "alerts", ["status", sa.text("last_seen DESC")]
-    )
+    op.create_index("ix_alerts_status_last_seen", "alerts", ["status", sa.text("last_seen DESC")])
     op.create_table(
         "audit_log",
         sa.Column("id", sa.BigInteger, sa.Identity(), primary_key=True),
