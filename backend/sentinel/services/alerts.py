@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sentinel.detection.engine import Detection
@@ -59,13 +59,20 @@ async def upsert_alert(
 ) -> UpsertResult:
     """Merge into an open alert for the same rule and entity seen recently, or open a new one.
 
-    A 2,000-attempt brute force is one alert with a counter, not 200 alerts.
+    A 2,000-attempt brute force is one alert with a counter, not 200 alerts. `count` adds up
+    what each candidate brings: one per rule detection, the window's events for the ML model.
     """
+    entity = cand.entity[:255]  # truncated once, so the lookup matches what was stored
+    # Two workers may see the same rule and entity at once: serialize on that key so only
+    # one of them opens the alert (an open alert has no unique key to conflict on).
+    await session.execute(
+        select(func.pg_advisory_xact_lock(func.hashtext(f"alert|{cand.rule_id}|{entity}")))
+    )
     existing = await session.scalar(
         select(Alert)
         .where(
             Alert.rule_id == cand.rule_id,
-            Alert.entity == cand.entity,
+            Alert.entity == entity,
             Alert.status.in_(_OPEN),
             Alert.last_seen >= cand.ts - dedup_window,
         )
@@ -74,7 +81,7 @@ async def upsert_alert(
         .with_for_update()
     )
     if existing is not None:
-        existing.count += 1
+        existing.count += cand.count
         existing.last_seen = max(existing.last_seen, cand.ts)
         existing.first_seen = min(existing.first_seen, cand.ts)
         if len(existing.event_ids) < MAX_EVENT_IDS:
@@ -90,7 +97,7 @@ async def upsert_alert(
         severity=cand.severity,
         status=AlertStatus.new.value,
         detector=cand.detector,
-        entity=cand.entity[:255],
+        entity=entity,
         group_key=cand.group_key,
         mitre=cand.mitre,
         explanation=cand.explanation,
